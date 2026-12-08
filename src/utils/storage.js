@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   reminderEmail: '',
   defaultRemindDays: 3,
   browserNotifications: false,
+  autoRemoveBg: false,
 }
 
 export function createSampleItems() {

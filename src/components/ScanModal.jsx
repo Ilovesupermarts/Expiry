@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { Camera, ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
+import { Camera, ImagePlus, Loader2, RotateCcw, Sparkles, Wand2, X } from 'lucide-react'
 import { analyzeFoodPhotos } from '../services/aiVision'
+import { removePhotoBackground } from '../services/backgroundRemoval'
 import { addDaysFromToday, compressImageFile } from '../utils/dates'
 
 const ZONES = [
@@ -11,6 +12,7 @@ const ZONES = [
 
 export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [frontPhoto, setFrontPhoto] = useState(editingItem?.photoUrl || '')
+  const [originalFrontPhoto, setOriginalFrontPhoto] = useState('')
   const [stampPhoto, setStampPhoto] = useState(editingItem?.stampPhotoUrl || '')
   const [name, setName] = useState(editingItem?.name || '')
   const [description, setDescription] = useState(editingItem?.description || '')
@@ -25,6 +27,8 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   )
 
   const [analyzing, setAnalyzing] = useState(false)
+  const [removingBg, setRemovingBg] = useState(false)
+  const [bgProgress, setBgProgress] = useState('')
   const [aiStatus, setAiStatus] = useState(null) // { type: 'ok' | 'demo' | 'error', text }
 
   const frontCamRef = useRef(null)
@@ -32,28 +36,63 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const stampCamRef = useRef(null)
   const stampGalleryRef = useRef(null)
 
+  async function handleRemoveBg(sourcePhoto = frontPhoto) {
+    if (!sourcePhoto || removingBg) return
+    setRemovingBg(true)
+    setBgProgress('Preparing cutout…')
+    setAiStatus(null)
+    try {
+      const backup = originalFrontPhoto || sourcePhoto
+      const cleaned = await removePhotoBackground(backup, (msg) => setBgProgress(msg))
+      setOriginalFrontPhoto(backup)
+      setFrontPhoto(cleaned)
+    } catch (err) {
+      setAiStatus({
+        type: 'error',
+        text: err.message || 'Could not remove background on this device. Keeping original photo.',
+      })
+    } finally {
+      setRemovingBg(false)
+      setBgProgress('')
+    }
+  }
+
+  function handleUndoBg() {
+    if (!originalFrontPhoto) return
+    setFrontPhoto(originalFrontPhoto)
+    setOriginalFrontPhoto('')
+  }
+
   async function handleFileSelect(e, target) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
     try {
       const compressed = await compressImageFile(file, 960, 0.82)
-      if (target === 'front') setFrontPhoto(compressed)
-      else setStampPhoto(compressed)
+      if (target === 'front') {
+        setOriginalFrontPhoto('')
+        setFrontPhoto(compressed)
+        if (settings.autoRemoveBg) {
+          handleRemoveBg(compressed)
+        }
+      } else {
+        setStampPhoto(compressed)
+      }
     } catch {
       setAiStatus({ type: 'error', text: 'Could not read that photo. Please try again.' })
     }
   }
 
   async function handleAnalyze() {
-    if (!frontPhoto && !stampPhoto) {
+    const ocrFront = originalFrontPhoto || frontPhoto
+    if (!ocrFront && !stampPhoto) {
       setAiStatus({ type: 'error', text: 'Snap or pick at least one photo first.' })
       return
     }
     setAnalyzing(true)
     setAiStatus(null)
     try {
-      const result = await analyzeFoodPhotos({ frontPhoto, stampPhoto, settings })
+      const result = await analyzeFoodPhotos({ frontPhoto: ocrFront, stampPhoto, settings })
       if (result.name) setName(result.name)
       if (result.description) setDescription(result.description)
       if (result.expiryDate) setExpiryDate(result.expiryDate)
@@ -169,7 +208,10 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
                   <button
                     type="button"
                     className="photo-remove-btn"
-                    onClick={() => setFrontPhoto('')}
+                    onClick={() => {
+                      setFrontPhoto('')
+                      setOriginalFrontPhoto('')
+                    }}
                     aria-label="Remove product photo"
                   >
                     <X size={15} />
@@ -239,12 +281,42 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
             </div>
           </div>
 
+          {frontPhoto && (
+            <div className="bg-clean-row">
+              <button
+                id="remove-bg-btn"
+                type="button"
+                className="btn-clean-bg"
+                onClick={() => handleRemoveBg()}
+                disabled={removingBg}
+              >
+                {removingBg ? (
+                  <>
+                    <Loader2 size={15} className="spin" />
+                    <span>{bgProgress || 'Removing background…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 size={15} />
+                    <span>{originalFrontPhoto ? 'Re-clean Background' : 'Remove Background'}</span>
+                  </>
+                )}
+              </button>
+              {originalFrontPhoto && !removingBg && (
+                <button type="button" className="btn-secondary" onClick={handleUndoBg}>
+                  <RotateCcw size={14} />
+                  <span>Undo</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             id="ai-analyze-btn"
             type="button"
             className="btn-ai-scan"
             onClick={handleAnalyze}
-            disabled={analyzing || (!frontPhoto && !stampPhoto)}
+            disabled={analyzing || removingBg || (!frontPhoto && !stampPhoto)}
           >
             {analyzing ? (
               <>

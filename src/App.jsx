@@ -170,6 +170,27 @@ export default function App() {
     autoSyncDrive(nextItems)
   }
 
+  async function handleUpdateItemPhoto(item, newPhotoUrl) {
+    const photoId = item.photoId || `photo_${item.id}`
+    if (newPhotoUrl?.startsWith('data:')) {
+      await putLocalPhoto(photoId, newPhotoUrl)
+    }
+    const nextItems = items.map((i) =>
+      i.id === item.id
+        ? {
+            ...i,
+            photoId,
+            photoUrl: newPhotoUrl,
+            drivePhotoId: '',
+            drivePhotoUrl: '',
+          }
+        : i,
+    )
+    commitItems(nextItems)
+    showToast(`Updated photo for "${item.name}"`)
+    autoSyncDrive(nextItems)
+  }
+
   async function handleDeleteItem(item) {
     if (item.photoId) await deleteLocalPhoto(item.photoId)
     if (item.stampPhotoId) await deleteLocalPhoto(item.stampPhotoId)
@@ -508,6 +529,7 @@ export default function App() {
             onMarkDiscarded={handleMarkDiscarded}
             onToggleOpened={handleToggleOpened}
             onShortenExpiry={handleShortenExpiry}
+            onUpdatePhoto={handleUpdateItemPhoto}
             onDelete={handleDeleteItem}
           />
         )}

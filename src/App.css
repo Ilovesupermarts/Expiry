@@ -728,6 +728,68 @@
   place-items: center;
 }
 
+.bg-clean-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-clean-bg {
+  flex: 1;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: #fffdf8;
+  border: 1.5px solid #dfd4bf;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.btn-clean-bg:hover:not(:disabled) {
+  background: #f5efe1;
+  border-color: #d6a22c;
+}
+
+.btn-clean-bg:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #f0e8d9;
+  cursor: pointer;
+}
+
+.toggle-row strong {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.toggle-row span {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.toggle-row input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  accent-color: #2b2118;
+  flex-shrink: 0;
+}
+
 /* Primary & Secondary Buttons */
 .btn-ai-scan {
   width: 100%;
