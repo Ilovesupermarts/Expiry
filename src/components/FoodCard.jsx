@@ -1,8 +1,15 @@
 import { Check, MapPin, PackageOpen, Utensils } from 'lucide-react'
 import { formatZoneLabel, getStampInfo } from '../utils/dates'
 
-export default function FoodCard({ item, onSelect, onMarkEaten, onToggleOpened }) {
+export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, onToggleOpened }) {
   const stamp = getStampInfo(item.expiryDate)
+  const hasPhoto = Boolean(item.photoUrl || item.stampPhotoUrl)
+
+  function handleThumbClick(e) {
+    if (!hasPhoto || !onPhotoClick) return
+    e.stopPropagation()
+    onPhotoClick(item)
+  }
 
   return (
     <article
@@ -17,7 +24,24 @@ export default function FoodCard({ item, onSelect, onMarkEaten, onToggleOpened }
         }
       }}
     >
-      <div className="card-photo-wrap">
+      <div
+        className={`card-photo-wrap ${hasPhoto ? 'is-clickable' : ''}`}
+        onClick={handleThumbClick}
+        role={hasPhoto ? 'button' : undefined}
+        tabIndex={hasPhoto ? 0 : undefined}
+        aria-label={hasPhoto ? `View photos of ${item.name}` : undefined}
+        onKeyDown={
+          hasPhoto
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onPhotoClick?.(item)
+                }
+              }
+            : undefined
+        }
+      >
         {item.photoUrl ? (
           <img src={item.photoUrl} alt={item.name} loading="lazy" />
         ) : (
