@@ -1,0 +1,18 @@
+{
+  "name": "Kitchen Shelf — Expiry Journal",
+  "short_name": "Kitchen Shelf",
+  "description": "Snap food photos, detect expiry dates with AI, save to Google Drive, and get timely reminders.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF6EC",
+  "theme_color": "#FAF6EC",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,20 +1,523 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUpDown, Search, Sparkles, X } from 'lucide-react'
 import './App.css'
+import AlertsView from './components/AlertsView'
+import BottomNav from './components/BottomNav'
+import DetailModal from './components/DetailModal'
+import FolderTabs from './components/FolderTabs'
+import FoodCard from './components/FoodCard'
+import Header from './components/Header'
+import SavedView from './components/SavedView'
+import ScanModal from './components/ScanModal'
+import SettingsView from './components/SettingsView'
+import {
+  connectGoogleDrive,
+  disconnectGoogleDrive,
+  isDriveConnected,
+  pullInventoryFromDrive,
+  syncInventoryToDrive,
+} from './services/googleDrive'
+import { getUrgentItems } from './services/reminders'
+import { addDaysFromToday, formatReadableDate, getDaysRemaining } from './utils/dates'
+import {
+  createSampleItems,
+  deleteLocalPhoto,
+  hydrateItemsWithPhotos,
+  loadItems,
+  loadSettings,
+  putLocalPhoto,
+  saveItems,
+  saveSettings,
+} from './utils/storage'
 
 export default function App() {
+  const [items, setItems] = useState(() => loadItems())
+  const [settings, setSettings] = useState(() => loadSettings())
+  const [activeTab, setActiveTab] = useState('shelf') // 'shelf' | 'saved' | 'alerts' | 'settings'
+  const [activeZone, setActiveZone] = useState('all') // 'all' | 'fridge' | 'shelf' | 'freezer'
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sortBy, setSortBy] = useState('expiry') // 'expiry' | 'recent'
+
+  const [scanOpen, setScanOpen] = useState(false)
+  const [editingItem, setEditingItem] = useState(null)
+  const [selectedItemId, setSelectedItemId] = useState(null)
+  const [openedPromptItem, setOpenedPromptItem] = useState(null)
+
+  const [driveConnected, setDriveConnected] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [toast, setToast] = useState('')
+  const toastTimerRef = useRef(null)
+
+  function showToast(msg) {
+    setToast(msg)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToast(''), 3000)
+  }
+
+  // Hydrate full-res captured photos from IndexedDB on initial load
+  useEffect(() => {
+    let active = true
+    hydrateItemsWithPhotos(loadItems()).then((hydrated) => {
+      if (active) setItems(hydrated)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // Persist items & settings
+  function commitItems(nextItems) {
+    setItems(nextItems)
+    saveItems(nextItems)
+  }
+
+  function handleUpdateSettings(nextSettings) {
+    setSettings(nextSettings)
+    saveSettings(nextSettings)
+  }
+
+  async function autoSyncDrive(nextItems) {
+    if (!isDriveConnected()) return
+    setSyncing(true)
+    try {
+      const synced = await syncInventoryToDrive(nextItems, settings.driveFolderName)
+      commitItems(synced)
+    } catch {
+      // Non-fatal; user can manually retry sync
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function handleSaveFood(food) {
+    const nextFood = { ...food }
+    if (nextFood.photoUrl?.startsWith('data:')) {
+      nextFood.photoId = nextFood.photoId || `photo_${nextFood.id}`
+      await putLocalPhoto(nextFood.photoId, nextFood.photoUrl)
+    }
+    if (nextFood.stampPhotoUrl?.startsWith('data:')) {
+      nextFood.stampPhotoId = nextFood.stampPhotoId || `stamp_${nextFood.id}`
+      await putLocalPhoto(nextFood.stampPhotoId, nextFood.stampPhotoUrl)
+    }
+
+    const exists = items.some((i) => i.id === nextFood.id)
+    const nextItems = exists
+      ? items.map((i) => (i.id === nextFood.id ? nextFood : i))
+      : [nextFood, ...items]
+
+    commitItems(nextItems)
+    setScanOpen(false)
+    setEditingItem(null)
+    showToast(exists ? `Updated ${nextFood.name}` : `Saved ${nextFood.name} to your shelf!`)
+    autoSyncDrive(nextItems)
+  }
+
+  function handleMarkEaten(item) {
+    const nextItems = items.map((i) =>
+      i.id === item.id ? { ...i, status: 'consumed', finishedAt: new Date().toISOString() } : i,
+    )
+    commitItems(nextItems)
+    if (openedPromptItem?.id === item.id) setOpenedPromptItem(null)
+    showToast(`Nice! Marked "${item.name}" as eaten.`)
+    autoSyncDrive(nextItems)
+  }
+
+  function handleMarkDiscarded(item) {
+    const nextItems = items.map((i) =>
+      i.id === item.id ? { ...i, status: 'discarded', finishedAt: new Date().toISOString() } : i,
+    )
+    commitItems(nextItems)
+    showToast(`Moved "${item.name}" to history.`)
+    autoSyncDrive(nextItems)
+  }
+
+  function handleToggleOpened(item) {
+    const nowOpened = !item.opened
+    const nextItems = items.map((i) =>
+      i.id === item.id
+        ? {
+            ...i,
+            opened: nowOpened,
+            openedAt: nowOpened ? new Date().toISOString() : null,
+          }
+        : i,
+    )
+    commitItems(nextItems)
+
+    const daysLeft = getDaysRemaining(item.expiryDate)
+    const openedDays = item.openedDays || 5
+    if (nowOpened && daysLeft !== null && daysLeft > openedDays) {
+      setOpenedPromptItem({ ...item, opened: true })
+    } else {
+      setOpenedPromptItem(null)
+      showToast(nowOpened ? `Marked "${item.name}" as opened` : `Marked "${item.name}" as unopened`)
+    }
+    autoSyncDrive(nextItems)
+  }
+
+  function handleShortenExpiry(item, newDate) {
+    const nextItems = items.map((i) => (i.id === item.id ? { ...i, expiryDate: newDate } : i))
+    commitItems(nextItems)
+    setOpenedPromptItem(null)
+    showToast(`Updated "${item.name}" expiry to ${formatReadableDate(newDate)}`)
+    autoSyncDrive(nextItems)
+  }
+
+  function handleRestoreItem(item) {
+    const nextItems = items.map((i) => (i.id === item.id ? { ...i, status: 'active' } : i))
+    commitItems(nextItems)
+    showToast(`Restored "${item.name}" to your shelf`)
+    autoSyncDrive(nextItems)
+  }
+
+  async function handleDeleteItem(item) {
+    if (item.photoId) await deleteLocalPhoto(item.photoId)
+    if (item.stampPhotoId) await deleteLocalPhoto(item.stampPhotoId)
+    const nextItems = items.filter((i) => i.id !== item.id)
+    commitItems(nextItems)
+    showToast(`Deleted "${item.name}"`)
+    autoSyncDrive(nextItems)
+  }
+
+  async function handleConnectDrive() {
+    try {
+      await connectGoogleDrive(settings.googleClientId)
+      setDriveConnected(true)
+      showToast('Connected to Google Drive!')
+      await handleSyncNow()
+    } catch (err) {
+      showToast(err.message || 'Could not connect to Google Drive')
+    }
+  }
+
+  function handleDisconnectDrive() {
+    disconnectGoogleDrive()
+    setDriveConnected(false)
+    showToast('Disconnected from Google Drive')
+  }
+
+  async function handleSyncNow() {
+    if (!isDriveConnected()) {
+      setActiveTab('settings')
+      showToast('Connect Google Drive in Settings to sync photos & list')
+      return
+    }
+    setSyncing(true)
+    try {
+      const synced = await syncInventoryToDrive(items, settings.driveFolderName)
+      commitItems(synced)
+      showToast('Synced photos & shelf to Google Drive!')
+    } catch (err) {
+      showToast(err.message || 'Google Drive sync failed')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function handlePullFromDrive() {
+    setSyncing(true)
+    try {
+      const remoteItems = await pullInventoryFromDrive(settings.driveFolderName)
+      if (!remoteItems.length) {
+        showToast('No inventory.json found in Google Drive yet.')
+      } else {
+        const hydrated = await hydrateItemsWithPhotos(remoteItems)
+        commitItems(hydrated)
+        showToast(`Loaded ${hydrated.length} items from Google Drive!`)
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not pull backup from Drive')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  function handleExportJson() {
+    const clean = items.map((i) => {
+      const copy = { ...i }
+      if (copy.photoUrl?.startsWith('data:')) delete copy.photoUrl
+      if (copy.stampPhotoUrl?.startsWith('data:')) delete copy.stampPhotoUrl
+      return copy
+    })
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), items: clean }, null, 2)], {
+      type: 'application/json',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `kitchen-shelf-backup-${addDaysFromToday(0)}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    showToast('Exported pantry JSON backup!')
+  }
+
+  async function handleImportJson(file) {
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text)
+      const list = Array.isArray(parsed) ? parsed : parsed.items
+      if (!Array.isArray(list)) throw new Error('Invalid JSON format')
+      const hydrated = await hydrateItemsWithPhotos(list)
+      commitItems(hydrated)
+      showToast(`Imported ${hydrated.length} items!`)
+    } catch {
+      showToast('Could not import that JSON file.')
+    }
+  }
+
+  function handleClearSamples() {
+    const next = items.filter((i) => !i.isSample)
+    commitItems(next)
+    showToast('Cleared sample cards — ready for your own groceries!')
+  }
+
+  const activeItems = useMemo(() => items.filter((i) => i.status === 'active'), [items])
+  const hasSamples = useMemo(() => activeItems.some((i) => i.isSample), [activeItems])
+
+  const counts = useMemo(
+    () => ({
+      all: activeItems.length,
+      fridge: activeItems.filter((i) => i.zone === 'fridge').length,
+      shelf: activeItems.filter((i) => i.zone === 'shelf').length,
+      freezer: activeItems.filter((i) => i.zone === 'freezer').length,
+    }),
+    [activeItems],
+  )
+
+  const urgentItems = useMemo(
+    () => getUrgentItems(items, settings.defaultRemindDays),
+    [items, settings.defaultRemindDays],
+  )
+
+  const visibleItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const filtered = activeItems.filter((item) => {
+      if (activeZone !== 'all' && item.zone !== activeZone) return false
+      if (!q) return true
+      return (
+        item.name?.toLowerCase().includes(q) ||
+        item.description?.toLowerCase().includes(q) ||
+        item.spot?.toLowerCase().includes(q)
+      )
+    })
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'recent') {
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      }
+      const da = getDaysRemaining(a.expiryDate) ?? 99999
+      const db = getDaysRemaining(b.expiryDate) ?? 99999
+      return da - db
+    })
+  }, [activeItems, activeZone, searchQuery, sortBy])
+
+  const selectedItem = useMemo(
+    () => items.find((i) => i.id === selectedItemId) || null,
+    [items, selectedItemId],
+  )
+
   return (
-    <main className="setup-shell">
-      <section className="setup-card">
-        <p className="setup-eyebrow">Ilovesupermarts / Expiry</p>
-        <h1>Expiry Tracker</h1>
-        <p className="setup-subtitle">
-          GitHub repository and GitHub Pages deployment pipeline are ready.
-        </p>
-        <ul className="setup-roadmap">
-          <li>Camera capture &amp; Google Drive photo hosting</li>
-          <li>AI product description &amp; expiry date detection</li>
-          <li>In-app, calendar, and scheduled email reminders</li>
-        </ul>
-      </section>
-    </main>
+    <div className="app-stage">
+      <div className="phone-shell">
+        <Header
+          urgentCount={urgentItems.length}
+          driveConnected={driveConnected}
+          syncing={syncing}
+          onSyncClick={handleSyncNow}
+          onAlertsClick={() => setActiveTab('alerts')}
+          onTitleClick={() => setActiveTab('shelf')}
+        />
+
+        {activeTab === 'shelf' && (
+          <FolderTabs activeZone={activeZone} onSelectZone={setActiveZone} counts={counts} />
+        )}
+
+        <main className="main-content">
+          {activeTab === 'shelf' && (
+            <>
+              <div className="shelf-toolbar">
+                <div className="search-box">
+                  <Search size={16} color="#8a7c6b" />
+                  <input
+                    id="shelf-search-input"
+                    type="search"
+                    placeholder="Search fridge or shelf…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      style={{ color: '#8a7c6b', display: 'grid', placeItems: 'center' }}
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  id="shelf-sort-btn"
+                  type="button"
+                  className="sort-pill-btn"
+                  onClick={() => setSortBy((s) => (s === 'expiry' ? 'recent' : 'expiry'))}
+                >
+                  <ArrowUpDown size={14} />
+                  <span>{sortBy === 'expiry' ? 'Soonest' : 'Newest'}</span>
+                </button>
+              </div>
+
+              {openedPromptItem && (
+                <div className="opened-prompt">
+                  <span>
+                    Opened <strong>{openedPromptItem.name}</strong>! Shorten expiry to{' '}
+                    <strong>+{openedPromptItem.openedDays || 5} days</strong> so you remember to finish it?
+                  </span>
+                  <div className="opened-prompt-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '6px 10px', fontSize: '0.78rem' }}
+                      onClick={() =>
+                        handleShortenExpiry(
+                          openedPromptItem,
+                          addDaysFromToday(openedPromptItem.openedDays || 5),
+                        )
+                      }
+                    >
+                      Yes, update date
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '6px 10px', fontSize: '0.78rem' }}
+                      onClick={() => setOpenedPromptItem(null)}
+                    >
+                      Keep original
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {hasSamples && (
+                <div className="sample-banner">
+                  <span>Showing sample recipe cards to preview your shelf.</span>
+                  <button type="button" className="sample-clear-btn" onClick={handleClearSamples}>
+                    Clear samples
+                  </button>
+                </div>
+              )}
+
+              {visibleItems.length === 0 ? (
+                <div className="empty-shelf-card">
+                  <Sparkles size={28} color="#d9a11e" />
+                  <h3>{searchQuery ? 'No matching food found' : 'This shelf is spotless!'}</h3>
+                  <p>
+                    {searchQuery
+                      ? 'Try a different search word or switch to the All tab.'
+                      : 'Tap Take Photo below to snap a product and let AI log its expiry date.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="cards-stack">
+                  {visibleItems.map((item) => (
+                    <FoodCard
+                      key={item.id}
+                      item={item}
+                      onSelect={(card) => setSelectedItemId(card.id)}
+                      onMarkEaten={handleMarkEaten}
+                      onToggleOpened={handleToggleOpened}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {activeTab === 'saved' && (
+            <SavedView items={items} onRestoreItem={handleRestoreItem} />
+          )}
+
+          {activeTab === 'alerts' && (
+            <AlertsView
+              urgentItems={urgentItems}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              driveConnected={driveConnected}
+              syncing={syncing}
+              onConnectDrive={handleConnectDrive}
+              onDisconnectDrive={handleDisconnectDrive}
+              onSyncNow={handleSyncNow}
+              onPullFromDrive={handlePullFromDrive}
+              onExportJson={handleExportJson}
+              onImportJson={handleImportJson}
+              onResetSamples={() => {
+                commitItems(createSampleItems())
+                showToast('Reloaded sample kitchen cards!')
+              }}
+              onClearAll={() => {
+                commitItems([])
+                showToast('Cleared all items from your shelf.')
+              }}
+            />
+          )}
+        </main>
+
+        <BottomNav
+          activeTab={activeTab}
+          onChangeTab={setActiveTab}
+          onTakePhoto={() => {
+            setEditingItem(null)
+            setScanOpen(true)
+          }}
+          urgentCount={urgentItems.length}
+        />
+
+        {scanOpen && (
+          <ScanModal
+            settings={settings}
+            editingItem={editingItem}
+            onClose={() => {
+              setScanOpen(false)
+              setEditingItem(null)
+            }}
+            onSave={handleSaveFood}
+          />
+        )}
+
+        {selectedItem && (
+          <DetailModal
+            item={selectedItem}
+            onClose={() => setSelectedItemId(null)}
+            onEdit={(card) => {
+              setEditingItem(card)
+              setScanOpen(true)
+            }}
+            onMarkEaten={handleMarkEaten}
+            onMarkDiscarded={handleMarkDiscarded}
+            onToggleOpened={handleToggleOpened}
+            onShortenExpiry={handleShortenExpiry}
+            onDelete={handleDeleteItem}
+          />
+        )}
+
+        {toast && (
+          <div className="toast-pill" role="status" aria-live="polite">
+            {toast}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

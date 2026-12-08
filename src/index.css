@@ -1,17 +1,92 @@
 :root {
-  color-scheme: light;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.5;
-  color: #1f2924;
-  background-color: #faf8f4;
+  --paper-bg: #faf6ec;
+  --paper-desk: #f1eadb;
+  --card-bg: #ffffff;
+  --card-border: #ece4d3;
+  --ink: #2b2118;
+  --ink-soft: #5c4f41;
+  --ink-muted: #8a7c6b;
+
+  /* Bright Kitchen Recipe Box Folder Palette */
+  --tab-all: #ffe156;
+  --tab-fridge: #87cefa;
+  --tab-shelf: #ffb26b;
+  --tab-freezer: #9ee7c5;
+
+  /* Rubber-Stamp Urgency Palette */
+  --stamp-expired-bg: #ff6b6b;
+  --stamp-expired-border: #d94141;
+  --stamp-urgent-bg: #ff8070;
+  --stamp-urgent-border: #e15a4a;
+  --stamp-soon-bg: #ffc43d;
+  --stamp-soon-border: #df9d11;
+  --stamp-fresh-bg: #a3ecc2;
+  --stamp-fresh-border: #5ec189;
+  --stamp-neutral-bg: #efe8d8;
+  --stamp-neutral-border: #cfc4ae;
+
+  /* Action CTA */
+  --cta-yellow: #ffe033;
+  --cta-yellow-hover: #ffd419;
+  --pill-bg: #f6f1e6;
+  --pill-border: #dfd5c2;
+
+  /* Typography */
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Elevation & Radii */
+  --shadow-card: 0 4px 16px rgba(61, 44, 24, 0.07), 0 1px 2px rgba(61, 44, 24, 0.04);
+  --shadow-float: 0 8px 24px rgba(184, 138, 0, 0.34), 0 2px 6px rgba(43, 33, 24, 0.12);
+  --shadow-sheet: 0 -10px 34px rgba(43, 33, 24, 0.16);
+  --radius-card: 20px;
+  --radius-photo: 14px;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  -webkit-tap-highlight-color: transparent;
 }
 
+html,
 body {
-  min-height: 100vh;
+  min-height: 100%;
+  background: var(--paper-desk);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button:focus-visible {
+  outline: 2px solid #d6a22c;
+  outline-offset: 2px;
+}
+
+img {
+  display: block;
+  max-width: 100%;
 }
