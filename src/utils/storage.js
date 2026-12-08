@@ -1,0 +1,239 @@
+import { addDaysFromToday } from './dates'
+
+const ITEMS_KEY = 'kitchen_shelf_items_v1'
+const SETTINGS_KEY = 'kitchen_shelf_settings_v1'
+const DB_NAME = 'kitchen_shelf_photos_db'
+const STORE_NAME = 'photos'
+
+export const DEFAULT_SETTINGS = {
+  aiProvider: 'gemini',
+  geminiApiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+  openaiApiKey: '',
+  openaiModel: 'gpt-4o-mini',
+  dateFormat: 'auto', // 'auto' | 'DMY' | 'MDY'
+  googleClientId: '',
+  driveFolderName: 'Expiry Pantry',
+  reminderEmail: '',
+  defaultRemindDays: 3,
+  browserNotifications: false,
+}
+
+export function createSampleItems() {
+  return [
+    {
+      id: 'sample-yogurt',
+      name: 'Strained Greek Yogurt',
+      description: 'Thick & creamy 5% natural Greek yogurt tub (450g)',
+      expiryDate: addDaysFromToday(0),
+      rawDateText: 'EXP TODAY',
+      dateType: 'Use By',
+      confidence: 'high',
+      zone: 'fridge',
+      spot: 'Fridge · Middle shelf',
+      opened: true,
+      openedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+      openedDays: 4,
+      useTip: 'Swirl with honey & fruit, or whisk with garlic and lemon for a quick tzatziki dip.',
+      remindDaysBefore: 2,
+      status: 'active',
+      photoUrl: './samples/greek-yogurt.jpg',
+      stampPhotoUrl: '',
+      drivePhotoUrl: '',
+      isSample: true,
+      createdAt: new Date(Date.now() - 3 * 86400000).toISOString(),
+    },
+    {
+      id: 'sample-oat-milk',
+      name: 'Organic Oat Milk',
+      description: 'Unsweetened plant-based oat milk, 1L carton',
+      expiryDate: addDaysFromToday(3),
+      rawDateText: 'BB +3 DAYS',
+      dateType: 'Best Before',
+      confidence: 'high',
+      zone: 'fridge',
+      spot: 'Fridge Door',
+      opened: true,
+      openedAt: new Date(Date.now() - 3 * 86400000).toISOString(),
+      openedDays: 5,
+      useTip: 'Great for overnight oats, iced lattes, or a quick pancake batter.',
+      remindDaysBefore: 3,
+      status: 'active',
+      photoUrl: './samples/oat-milk.jpg',
+      stampPhotoUrl: '',
+      drivePhotoUrl: '',
+      isSample: true,
+      createdAt: new Date(Date.now() - 4 * 86400000).toISOString(),
+    },
+    {
+      id: 'sample-pesto',
+      name: 'Basil Pesto Genovese',
+      description: 'Fresh basil, pine nuts, parmesan & olive oil jar (200g)',
+      expiryDate: addDaysFromToday(6),
+      rawDateText: 'EXP +6 DAYS',
+      dateType: 'Best Before',
+      confidence: 'medium',
+      zone: 'fridge',
+      spot: 'Fridge · Top shelf',
+      opened: false,
+      openedDays: 5,
+      useTip: 'Toss with warm rigatoni pasta or spread onto toasted sourdough with tomatoes.',
+      remindDaysBefore: 3,
+      status: 'active',
+      photoUrl: './samples/pesto-jar.jpg',
+      stampPhotoUrl: '',
+      drivePhotoUrl: '',
+      isSample: true,
+      createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
+    },
+    {
+      id: 'sample-pasta',
+      name: 'Artisan Rigatoni Pasta',
+      description: 'Bronze-die durum wheat dry pasta, 500g kraft bag',
+      expiryDate: addDaysFromToday(120),
+      rawDateText: 'BB +4 MONTHS',
+      dateType: 'Best Before',
+      confidence: 'high',
+      zone: 'shelf',
+      spot: 'Top Pantry Shelf',
+      opened: false,
+      openedDays: 180,
+      useTip: 'Pair with your Basil Pesto Genovese for a 12-minute weeknight dinner.',
+      remindDaysBefore: 7,
+      status: 'active',
+      photoUrl: './samples/artisan-pasta.jpg',
+      stampPhotoUrl: '',
+      drivePhotoUrl: '',
+      isSample: true,
+      createdAt: new Date(Date.now() - 6 * 86400000).toISOString(),
+    },
+  ]
+}
+
+export function loadItems() {
+  try {
+    const raw = localStorage.getItem(ITEMS_KEY)
+    if (!raw) {
+      const starter = createSampleItems()
+      localStorage.setItem(ITEMS_KEY, JSON.stringify(starter))
+      return starter
+    }
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return createSampleItems()
+  }
+}
+
+export function saveItems(items) {
+  // Store lightweight item records in localStorage; large data URLs go to IndexedDB
+  const slim = items.map((item) => {
+    const copy = { ...item }
+    if (copy.photoUrl && copy.photoUrl.startsWith('data:')) {
+      copy.photoId = copy.photoId || `photo_${copy.id}`
+      delete copy.photoUrl
+    }
+    if (copy.stampPhotoUrl && copy.stampPhotoUrl.startsWith('data:')) {
+      copy.stampPhotoId = copy.stampPhotoId || `stamp_${copy.id}`
+      delete copy.stampPhotoUrl
+    }
+    return copy
+  })
+  localStorage.setItem(ITEMS_KEY, JSON.stringify(slim))
+}
+
+export function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+export function saveSettings(settings) {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+}
+
+// IndexedDB for local full-resolution captured photos
+function openPhotoDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) {
+      resolve(null)
+      return
+    }
+    const req = indexedDB.open(DB_NAME, 1)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME)
+      }
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+export async function putLocalPhoto(key, dataUrl) {
+  if (!key || !dataUrl) return
+  try {
+    const db = await openPhotoDb()
+    if (!db) return
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      tx.objectStore(STORE_NAME).put(dataUrl, key)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
+export async function getLocalPhoto(key) {
+  if (!key) return ''
+  try {
+    const db = await openPhotoDb()
+    if (!db) return ''
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly')
+      const req = tx.objectStore(STORE_NAME).get(key)
+      req.onsuccess = () => resolve(req.result || '')
+      req.onerror = () => resolve('')
+    })
+  } catch {
+    return ''
+  }
+}
+
+export async function deleteLocalPhoto(key) {
+  if (!key) return
+  try {
+    const db = await openPhotoDb()
+    if (!db) return
+    await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      tx.objectStore(STORE_NAME).delete(key)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+    })
+  } catch {
+    // ignore
+  }
+}
+
+export async function hydrateItemsWithPhotos(items) {
+  return Promise.all(
+    items.map(async (item) => {
+      const hydrated = { ...item }
+      if (!hydrated.photoUrl && hydrated.photoId) {
+        hydrated.photoUrl = (await getLocalPhoto(hydrated.photoId)) || ''
+      }
+      if (!hydrated.stampPhotoUrl && hydrated.stampPhotoId) {
+        hydrated.stampPhotoUrl = (await getLocalPhoto(hydrated.stampPhotoId)) || ''
+      }
+      return hydrated
+    }),
+  )
+}

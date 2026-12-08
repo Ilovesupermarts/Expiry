@@ -1,0 +1,405 @@
+import { useRef, useState } from 'react'
+import { Camera, ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
+import { analyzeFoodPhotos } from '../services/aiVision'
+import { addDaysFromToday, compressImageFile } from '../utils/dates'
+
+const ZONES = [
+  { id: 'fridge', label: 'Fridge' },
+  { id: 'shelf', label: 'Shelf' },
+  { id: 'freezer', label: 'Freezer' },
+]
+
+export default function ScanModal({ settings, editingItem, onClose, onSave }) {
+  const [frontPhoto, setFrontPhoto] = useState(editingItem?.photoUrl || '')
+  const [stampPhoto, setStampPhoto] = useState(editingItem?.stampPhotoUrl || '')
+  const [name, setName] = useState(editingItem?.name || '')
+  const [description, setDescription] = useState(editingItem?.description || '')
+  const [expiryDate, setExpiryDate] = useState(editingItem?.expiryDate || addDaysFromToday(7))
+  const [rawDateText, setRawDateText] = useState(editingItem?.rawDateText || '')
+  const [dateType, setDateType] = useState(editingItem?.dateType || 'Best Before')
+  const [confidence, setConfidence] = useState(editingItem?.confidence || '')
+  const [zone, setZone] = useState(editingItem?.zone || 'fridge')
+  const [spot, setSpot] = useState(editingItem?.spot || 'Fridge · Middle shelf')
+  const [openedDays, setOpenedDays] = useState(editingItem?.openedDays || 5)
+  const [useTip, setUseTip] = useState(editingItem?.useTip || '')
+  const [remindDaysBefore, setRemindDaysBefore] = useState(
+    editingItem?.remindDaysBefore ?? settings.defaultRemindDays ?? 3,
+  )
+
+  const [analyzing, setAnalyzing] = useState(false)
+  const [aiStatus, setAiStatus] = useState(null) // { type: 'ok' | 'demo' | 'error', text }
+
+  const frontCamRef = useRef(null)
+  const frontGalleryRef = useRef(null)
+  const stampCamRef = useRef(null)
+  const stampGalleryRef = useRef(null)
+
+  async function handleFileSelect(e, target) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const compressed = await compressImageFile(file, 960, 0.82)
+      if (target === 'front') setFrontPhoto(compressed)
+      else setStampPhoto(compressed)
+    } catch {
+      setAiStatus({ type: 'error', text: 'Could not read that photo. Please try again.' })
+    }
+  }
+
+  async function handleAnalyze() {
+    if (!frontPhoto && !stampPhoto) {
+      setAiStatus({ type: 'error', text: 'Snap or pick at least one photo first.' })
+      return
+    }
+    setAnalyzing(true)
+    setAiStatus(null)
+    try {
+      const result = await analyzeFoodPhotos({ frontPhoto, stampPhoto, settings })
+      if (result.name) setName(result.name)
+      if (result.description) setDescription(result.description)
+      if (result.expiryDate) setExpiryDate(result.expiryDate)
+      setRawDateText(result.rawDateText || '')
+      setDateType(result.dateType || 'Best Before')
+      setConfidence(result.confidence || 'medium')
+      if (result.zone) setZone(result.zone)
+      if (result.spotSuggestion) setSpot(result.spotSuggestion)
+      if (result.openedDays) setOpenedDays(result.openedDays)
+      if (result.useTip) setUseTip(result.useTip)
+
+      if (result.isDemo) {
+        setAiStatus({
+          type: 'demo',
+          text: 'Demo AI fill applied. Add your free Gemini API key in Settings to scan real labels & expiry dates.',
+        })
+      } else {
+        setAiStatus({
+          type: 'ok',
+          text: result.expiryDate
+            ? `Spotted "${result.rawDateText || result.expiryDate}" (${result.confidence} confidence). Please double-check below.`
+            : 'Product read! Expiry stamp was not clearly visible — please enter the date manually.',
+        })
+      }
+    } catch (err) {
+      setAiStatus({ type: 'error', text: err.message || 'AI scan failed. You can fill in manually.' })
+    } finally {
+      setAnalyzing(false)
+    }
+  }
+
+  function handleZonePick(nextZone) {
+    setZone(nextZone)
+    if (!spot || spot.startsWith('Fridge') || spot.startsWith('Top Pantry') || spot.startsWith('Freezer')) {
+      if (nextZone === 'fridge') setSpot('Fridge · Middle shelf')
+      if (nextZone === 'shelf') setSpot('Top Pantry Shelf')
+      if (nextZone === 'freezer') setSpot('Freezer Drawer')
+    }
+  }
+
+  function handleSubmit(e) {
+    e.preventDefault()
+    if (!name.trim()) {
+      setAiStatus({ type: 'error', text: 'Please give this food item a name.' })
+      return
+    }
+    const id = editingItem?.id || `food-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    onSave({
+      ...(editingItem || {}),
+      id,
+      name: name.trim(),
+      description: description.trim(),
+      expiryDate,
+      rawDateText,
+      dateType,
+      confidence,
+      zone,
+      spot: spot.trim() || (zone === 'fridge' ? 'Fridge' : zone === 'freezer' ? 'Freezer' : 'Pantry Shelf'),
+      openedDays: Number(openedDays) || 5,
+      useTip: useTip.trim(),
+      remindDaysBefore: Number(remindDaysBefore) || 3,
+      photoUrl: frontPhoto,
+      stampPhotoUrl: stampPhoto,
+      status: editingItem?.status || 'active',
+      opened: editingItem?.opened || false,
+      isSample: false,
+      createdAt: editingItem?.createdAt || new Date().toISOString(),
+    })
+  }
+
+  const hasAiKey =
+    settings.aiProvider === 'openai'
+      ? Boolean(settings.openaiApiKey?.trim())
+      : Boolean(settings.geminiApiKey?.trim())
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="sheet-handle-bar" />
+        <div className="sheet-header">
+          <h2>{editingItem ? 'Edit Kitchen Card' : 'Snap a Food Item'}</h2>
+          <button type="button" className="sheet-close-btn" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <form className="sheet-scroll" onSubmit={handleSubmit}>
+          {/* Hidden camera & gallery inputs */}
+          <input
+            ref={frontCamRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => handleFileSelect(e, 'front')}
+          />
+          <input
+            ref={frontGalleryRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => handleFileSelect(e, 'front')}
+          />
+          <input
+            ref={stampCamRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => handleFileSelect(e, 'stamp')}
+          />
+          <input
+            ref={stampGalleryRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => handleFileSelect(e, 'stamp')}
+          />
+
+          {/* Dual Photo Capture */}
+          <div className="photo-capture-grid">
+            <div className={`photo-slot ${frontPhoto ? 'has-photo' : ''}`}>
+              {frontPhoto ? (
+                <>
+                  <img src={frontPhoto} alt="Product front" />
+                  <button
+                    type="button"
+                    className="photo-remove-btn"
+                    onClick={() => setFrontPhoto('')}
+                    aria-label="Remove product photo"
+                  >
+                    <X size={15} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Camera size={24} color="#8a7c6b" />
+                  <span className="photo-slot-label">1. Product Front</span>
+                  <span className="photo-slot-hint">Label &amp; packaging</span>
+                  <div className="photo-slot-actions">
+                    <button
+                      type="button"
+                      className="photo-mini-btn"
+                      onClick={() => frontCamRef.current?.click()}
+                    >
+                      <Camera size={12} /> Camera
+                    </button>
+                    <button
+                      type="button"
+                      className="photo-mini-btn"
+                      onClick={() => frontGalleryRef.current?.click()}
+                    >
+                      <ImagePlus size={12} /> Pick
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className={`photo-slot ${stampPhoto ? 'has-photo' : ''}`}>
+              {stampPhoto ? (
+                <>
+                  <img src={stampPhoto} alt="Expiry stamp close-up" />
+                  <button
+                    type="button"
+                    className="photo-remove-btn"
+                    onClick={() => setStampPhoto('')}
+                    aria-label="Remove date stamp photo"
+                  >
+                    <X size={15} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={22} color="#8a7c6b" />
+                  <span className="photo-slot-label">2. Date Close-Up</span>
+                  <span className="photo-slot-hint">Optional macro shot</span>
+                  <div className="photo-slot-actions">
+                    <button
+                      type="button"
+                      className="photo-mini-btn"
+                      onClick={() => stampCamRef.current?.click()}
+                    >
+                      <Camera size={12} /> Camera
+                    </button>
+                    <button
+                      type="button"
+                      className="photo-mini-btn"
+                      onClick={() => stampGalleryRef.current?.click()}
+                    >
+                      <ImagePlus size={12} /> Pick
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <button
+            id="ai-analyze-btn"
+            type="button"
+            className="btn-ai-scan"
+            onClick={handleAnalyze}
+            disabled={analyzing || (!frontPhoto && !stampPhoto)}
+          >
+            {analyzing ? (
+              <>
+                <Loader2 size={18} className="spin" />
+                <span>Reading label &amp; expiry stamp…</span>
+              </>
+            ) : (
+              <>
+                <Sparkles size={18} />
+                <span>{hasAiKey ? 'Read Product & Date with AI' : 'Try Demo AI Scan'}</span>
+              </>
+            )}
+          </button>
+
+          {aiStatus && (
+            <div className={`ai-banner ${aiStatus.type === 'demo' ? 'demo' : aiStatus.type === 'error' ? 'error' : ''}`}>
+              <strong>
+                {aiStatus.type === 'demo'
+                  ? 'Demo Scan Mode'
+                  : aiStatus.type === 'error'
+                    ? 'Heads up'
+                    : 'AI Detection Ready'}
+              </strong>
+              <span>{aiStatus.text}</span>
+            </div>
+          )}
+
+          <div className="form-section-card">
+            <div className="field-group">
+              <label className="field-label" htmlFor="food-name-input">
+                Product Name
+              </label>
+              <input
+                id="food-name-input"
+                className="field-input"
+                type="text"
+                placeholder="e.g. Organic Oat Milk"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="food-desc-input">
+                Brief Description
+              </label>
+              <input
+                id="food-desc-input"
+                className="field-input"
+                type="text"
+                placeholder="Short AI note (flavor, size, brand)"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+
+            <div className="field-row-2">
+              <div className="field-group">
+                <label className="field-label" htmlFor="food-expiry-input">
+                  Expiry Date
+                </label>
+                <input
+                  id="food-expiry-input"
+                  className="field-input"
+                  type="date"
+                  value={expiryDate}
+                  onChange={(e) => setExpiryDate(e.target.value)}
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="food-remind-input">
+                  Remind Before
+                </label>
+                <select
+                  id="food-remind-input"
+                  className="field-select"
+                  value={remindDaysBefore}
+                  onChange={(e) => setRemindDaysBefore(Number(e.target.value))}
+                >
+                  <option value={1}>1 day</option>
+                  <option value={2}>2 days</option>
+                  <option value={3}>3 days</option>
+                  <option value={5}>5 days</option>
+                  <option value={7}>7 days</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">Where is it stored?</span>
+              <div className="zone-picker">
+                {ZONES.map((z) => (
+                  <button
+                    key={z.id}
+                    type="button"
+                    className={`zone-chip ${z.id} ${zone === z.id ? 'selected' : ''}`}
+                    onClick={() => handleZonePick(z.id)}
+                  >
+                    {z.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="food-spot-input">
+                Exact Shelf Spot
+              </label>
+              <input
+                id="food-spot-input"
+                className="field-input"
+                type="text"
+                placeholder="e.g. Fridge Crisper, Top Pantry Shelf"
+                value={spot}
+                onChange={(e) => setSpot(e.target.value)}
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="food-tip-input">
+                Use-It-Up Tip (optional)
+              </label>
+              <input
+                id="food-tip-input"
+                className="field-input"
+                type="text"
+                placeholder="Quick recipe or storage reminder"
+                value={useTip}
+                onChange={(e) => setUseTip(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <button id="save-food-btn" type="submit" className="btn-primary">
+            {editingItem ? 'Save Changes' : 'Save to Kitchen Shelf'}
+          </button>
+        </form>
+      </div>
+    </div>
+  )
+}

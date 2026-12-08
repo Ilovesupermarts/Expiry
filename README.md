@@ -1,18 +1,38 @@
-# Expiry
+# Kitchen Shelf (`Expiry`)
 
-Smart food expiry tracker hosted on GitHub Pages — snap photos of groceries, host them in your own Google Drive, extract product descriptions and expiry dates with AI vision, and get timely reminders before food goes to waste.
+A bright, mobile-portrait food expiry journal hosted on **GitHub Pages** — snap photos of groceries, let AI describe the product and read the expiry stamp, host your photos in your own **Google Drive**, and receive timely alerts before food goes to waste.
 
-**Live site (once deployed from `main`):** https://ilovesupermarts.github.io/Expiry/
+**Live URL (once deployed from `main`):** https://ilovesupermarts.github.io/Expiry/
 
-## Planned Architecture
+---
 
-- **Frontend Hosting:** Static Vite + React app auto-deployed to **GitHub Pages** via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
-- **Photo & Data Storage:** Client-side **Google Drive API v3** (`drive.file` scope) storing product photos and `inventory.json` in your own Google Drive, backed by local browser storage for fast offline viewing.
-- **AI Product & Date Detection:** Browser-to-API multimodal vision (e.g. Google Gemini Flash, BYOK) analyzing front + date-stamp close-up photos to generate a brief description and extract expiry dates.
-- **Reminders:**
-  - In-app urgency view + browser notifications / PWA home-screen install
-  - Automated daily email digest via a free **Google Apps Script** reading `inventory.json` from Google Drive
-  - One-tap calendar (`.ics` / Google Calendar) reminders
+## Features
+
+- **Kitchen Recipe Box Mobile UI**: Bright paper-stationery design built exclusively for portrait phone use, with color-coded folder tabs (`All`, `Fridge`, `Shelf`, `Freezer`), tilted rubber-stamp expiry tags, and 1-tap `Eaten` / `Opened` actions.
+- **Dual-Photo AI Scanning**: Snap both the **product front** and an optional **close-up of the expiry date stamp**. Uses **Google Gemini Vision** (or OpenAI Vision) directly from your browser with configurable regional date format (`DD/MM` vs `MM/DD`), plus a Demo AI mode so you can test the flow before adding an API key.
+- **Google Drive Photo & Inventory Hosting**: Connects directly from your phone via Google Identity Services (`drive.file` scope) and saves photos + `inventory.json` inside a private `Expiry Pantry` folder in your own Google Drive, with local IndexedDB caching so it opens fast offline.
+- **Smart Opened Tracking**: Marking a product as **Opened** prompts you to shorten its expiry date (e.g., `+5 days` once opened).
+- **Reminders (In-App, Calendar & Automated Daily Email)**:
+  - In-app urgent alerts & phone browser notifications
+  - 1-tap **Google Calendar** & **`.ics`** phone calendar alerts
+  - Free automated daily email digest using [`apps-script/ExpiryReminder.gs`](apps-script/ExpiryReminder.gs) (also copyable inside the app's **Alerts** tab)
+
+---
+
+## Quick Setup for Live Integrations
+
+1. **AI Vision (Free Tier):**
+   - Get a free API key at [Google AI Studio](https://aistudio.google.com/apikey).
+   - Open **Settings** in the app and paste your Gemini API key (stored only in your phone's local storage).
+2. **Google Drive Hosting:**
+   - In [Google Cloud Console](https://console.cloud.google.com/), enable **Google Drive API** and create an **OAuth 2.0 Web Client ID**.
+   - Add `https://ilovesupermarts.github.io` under **Authorized JavaScript origins**.
+   - Paste the Client ID into **Settings → Google Drive Photo Hosting** and tap **Connect Google Drive**.
+3. **Automated Daily Email Reminders (Free, Serverless):**
+   - Open [script.google.com](https://script.google.com/), create a new project, and paste [`apps-script/ExpiryReminder.gs`](apps-script/ExpiryReminder.gs) (or copy it from the app's **Alerts** tab).
+   - Run `sendExpiryDigest` once to authorize Drive & Mail, then add a daily time-driven trigger (e.g. 8:00 AM).
+
+---
 
 ## Local Development
 
@@ -21,13 +41,9 @@ npm install
 npm run dev
 ```
 
-## Production Build
+## Build & Lint
 
 ```bash
+npm run lint
 npm run build
-npm run preview
 ```
-
-## GitHub Pages Deployment
-
-Pushes to `main` automatically trigger `.github/workflows/deploy.yml` to build `dist/` and publish to GitHub Pages.
