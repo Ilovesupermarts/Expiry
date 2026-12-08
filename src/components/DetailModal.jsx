@@ -11,11 +11,16 @@ import {
   MapPin,
   PackageOpen,
   RotateCcw,
+  ScanText,
   Trash2,
   Wand2,
   X,
 } from 'lucide-react'
-import { cropPhotoToStudioCard, removePhotoBackground } from '../services/backgroundRemoval'
+import {
+  cropPhotoToStudioCard,
+  extractExpiryStampPhoto,
+  removePhotoBackground,
+} from '../services/backgroundRemoval'
 import {
   addDaysFromToday,
   buildGoogleCalendarUrl,
@@ -42,18 +47,20 @@ export default function DetailModal({
   const [cleaningBg, setCleaningBg] = useState(false)
   const [bgProgress, setBgProgress] = useState('')
   const [bgError, setBgError] = useState('')
-  const [cropOpen, setCropOpen] = useState(false)
+  const [cropTarget, setCropTarget] = useState(null) // null | 'front' | 'stamp'
   const [previousPhoto, setPreviousPhoto] = useState(item.originalPhotoUrl || '')
+  const [previousStampPhoto, setPreviousStampPhoto] = useState(item.originalStampPhotoUrl || '')
 
   const stamp = getStampInfo(item.expiryDate)
   const hasBothPhotos = Boolean(item.photoUrl && item.stampPhotoUrl)
-  const activePhoto = photoTab === 'stamp' && item.stampPhotoUrl ? item.stampPhotoUrl : item.photoUrl
+  const showingStamp = Boolean(item.stampPhotoUrl && (photoTab === 'stamp' || !item.photoUrl))
+  const activePhoto = showingStamp ? item.stampPhotoUrl : item.photoUrl
 
   const suggestedOpenedDate = addDaysFromToday(item.openedDays || 5)
 
   async function handleCleanExistingBg(manualBox = null) {
     if (!item.photoUrl || cleaningBg) return
-    setCropOpen(false)
+    setCropTarget(null)
     setCleaningBg(true)
     setBgError('')
     setBgProgress('Preparing extraction…')
@@ -65,7 +72,7 @@ export default function DetailModal({
         onProgress: (msg) => setBgProgress(msg),
       })
       setPreviousPhoto(backup)
-      await onUpdatePhoto(item, cleaned, backup)
+      await onUpdatePhoto(item, cleaned, backup, 'front')
     } catch (err) {
       setBgError(err.message || 'Could not extract packaging on this device.')
     } finally {
@@ -77,14 +84,14 @@ export default function DetailModal({
   async function handleCropOnly(manualBox) {
     const backup = previousPhoto || item.photoUrl
     if (!backup || cleaningBg) return
-    setCropOpen(false)
+    setCropTarget(null)
     setCleaningBg(true)
     setBgError('')
     setBgProgress('Cropping packaging…')
     try {
       const cropped = await cropPhotoToStudioCard(backup, manualBox, 720)
       setPreviousPhoto(backup)
-      await onUpdatePhoto(item, cropped, backup)
+      await onUpdatePhoto(item, cropped, backup, 'front')
     } catch (err) {
       setBgError(err.message || 'Could not crop that photo.')
     } finally {
@@ -97,7 +104,41 @@ export default function DetailModal({
     if (!previousPhoto) return
     const restore = previousPhoto
     setPreviousPhoto('')
-    await onUpdatePhoto(item, restore, '')
+    await onUpdatePhoto(item, restore, '', 'front')
+  }
+
+  async function handleCropStamp(manualBox = null) {
+    if (!item.stampPhotoUrl || cleaningBg) return
+    setCropTarget(null)
+    setCleaningBg(true)
+    setBgError('')
+    setBgProgress(manualBox ? 'Cropping expiry date…' : 'Finding expiry date…')
+    try {
+      const backup = previousStampPhoto || item.stampPhotoUrl
+      const { croppedUrl, found } = await extractExpiryStampPhoto(backup, {
+        settings,
+        manualBox,
+        onProgress: (msg) => setBgProgress(msg),
+      })
+      if (found && croppedUrl) {
+        setPreviousStampPhoto(backup)
+        await onUpdatePhoto(item, croppedUrl, backup, 'stamp')
+      } else {
+        setCropTarget('stamp')
+      }
+    } catch (err) {
+      setBgError(err.message || 'Could not crop expiry date photo.')
+    } finally {
+      setCleaningBg(false)
+      setBgProgress('')
+    }
+  }
+
+  async function handleUndoStamp() {
+    if (!previousStampPhoto) return
+    const restore = previousStampPhoto
+    setPreviousStampPhoto('')
+    await onUpdatePhoto(item, restore, '', 'stamp')
   }
 
   return (
@@ -120,14 +161,20 @@ export default function DetailModal({
                   <button
                     type="button"
                     className={photoTab === 'front' ? 'active' : ''}
-                    onClick={() => setPhotoTab('front')}
+                    onClick={() => {
+                      setBgError('')
+                      setPhotoTab('front')
+                    }}
                   >
                     Product
                   </button>
                   <button
                     type="button"
                     className={photoTab === 'stamp' ? 'active' : ''}
-                    onClick={() => setPhotoTab('stamp')}
+                    onClick={() => {
+                      setBgError('')
+                      setPhotoTab('stamp')
+                    }}
                   >
                     Expiry Stamp
                   </button>
@@ -136,7 +183,7 @@ export default function DetailModal({
             </div>
           )}
 
-          {item.photoUrl && photoTab === 'front' && (
+          {item.photoUrl && !showingStamp && (
             <div className="bg-clean-row">
               <button
                 type="button"
@@ -160,7 +207,7 @@ export default function DetailModal({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setCropOpen(true)}
+                  onClick={() => setCropTarget('front')}
                   title="Frame packaging manually"
                 >
                   <Crop size={14} />
@@ -169,6 +216,46 @@ export default function DetailModal({
               )}
               {previousPhoto && !cleaningBg && (
                 <button type="button" className="btn-secondary" onClick={handleUndoBg}>
+                  <RotateCcw size={14} />
+                  <span>Undo</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {item.stampPhotoUrl && showingStamp && (
+            <div className="bg-clean-row">
+              <button
+                type="button"
+                className="btn-clean-bg"
+                onClick={() => handleCropStamp()}
+                disabled={cleaningBg}
+              >
+                {cleaningBg ? (
+                  <>
+                    <Loader2 size={15} className="spin" />
+                    <span>{bgProgress || 'Cropping to date…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ScanText size={15} />
+                    <span>{previousStampPhoto ? 'Re-crop Date' : 'Crop to Date'}</span>
+                  </>
+                )}
+              </button>
+              {!cleaningBg && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setCropTarget('stamp')}
+                  title="Frame expiry date manually"
+                >
+                  <Crop size={14} />
+                  <span>Crop</span>
+                </button>
+              )}
+              {previousStampPhoto && !cleaningBg && (
+                <button type="button" className="btn-secondary" onClick={handleUndoStamp}>
                   <RotateCcw size={14} />
                   <span>Undo</span>
                 </button>
@@ -323,12 +410,22 @@ export default function DetailModal({
         </div>
       </div>
 
-      {cropOpen && (previousPhoto || item.photoUrl) && (
+      {cropTarget === 'front' && (previousPhoto || item.photoUrl) && (
         <PackagingCropModal
+          mode="packaging"
           imageSrc={previousPhoto || item.photoUrl}
-          onCancel={() => setCropOpen(false)}
+          onCancel={() => setCropTarget(null)}
           onExtract={(box) => handleCleanExistingBg(box)}
           onCropOnly={handleCropOnly}
+        />
+      )}
+
+      {cropTarget === 'stamp' && (previousStampPhoto || item.stampPhotoUrl) && (
+        <PackagingCropModal
+          mode="stamp"
+          imageSrc={previousStampPhoto || item.stampPhotoUrl}
+          onCancel={() => setCropTarget(null)}
+          onCropOnly={(box) => handleCropStamp(box)}
         />
       )}
     </div>

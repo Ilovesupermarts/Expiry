@@ -6,7 +6,7 @@ function splitDataUrl(dataUrl) {
   return { mimeType: match[1], base64: match[2] }
 }
 
-function buildVisionPrompt(dateFormat = 'auto') {
+function buildVisionPrompt(dateFormat = 'auto', hasStampPhoto = false) {
   const today = toDateString(new Date())
   const formatHint =
     dateFormat === 'DMY'
@@ -14,6 +14,13 @@ function buildVisionPrompt(dateFormat = 'auto') {
       : dateFormat === 'MDY'
         ? 'Assume ambiguous numeric dates like 05/06/26 are MM/DD/YY (Month first).'
         : 'Infer DD/MM vs MM/DD from packaging origin/language; if genuinely ambiguous, set confidence to "medium" or "low".'
+
+  const stampField = hasStampPhoto
+    ? ',\n  "stampDateBox": [ymin, xmin, ymax, xmax] // tight 0-1000 bounding box of ONLY the printed expiry date stamp in the LAST attached photo (or [] if not found)'
+    : ''
+  const stampRule = hasStampPhoto
+    ? '\n- For stampDateBox, use 0-1000 integer coordinates [ymin, xmin, ymax, xmax] on the LAST attached photo (the date close-up) tightly framing ONLY the printed expiry/best-before date and its immediate label (e.g. "EXP", "BB", "賞味期限") — exclude the rest of the product, hands, and background.'
+    : ''
 
   return `You are a helpful kitchen pantry assistant analyzing food product photos.
 Today's date is ${today}.
@@ -29,13 +36,13 @@ Return ONLY valid JSON with these exact keys (no markdown fences):
   "dateType": "Best Before" | "Use By" | "Expiry" | "Sell By" | "Estimated",
   "confidence": "high" | "medium" | "low",
   "zone": "fridge" | "shelf" | "freezer",
-  "openedDays": number of days item typically stays fresh after opening (integer, e.g. 5)
+  "openedDays": number of days item typically stays fresh after opening (integer, e.g. 5)${stampField}
 }
 
 Important rules:
 - Distinguish MFG/Production dates from EXP/Best Before dates. Only put the expiry/best-before date in expiryDate.
 - If only month & year appear (e.g. "08/2027"), use the last day of that month ("2027-08-31").
-- If no expiry date is visible at all, leave expiryDate as "" and set confidence to "low".`
+- If no expiry date is visible at all, leave expiryDate as "" and set confidence to "low".${stampRule}`
 }
 
 function parseJsonLoose(text) {
@@ -74,7 +81,7 @@ async function callGeminiModel({ apiKey, model, parts }) {
 async function analyzeWithGemini({ frontPhoto, stampPhoto, settings }) {
   const apiKey = settings.geminiApiKey.trim()
   const model = settings.geminiModel || DEFAULT_GEMINI_MODEL
-  const parts = [{ text: buildVisionPrompt(settings.dateFormat) }]
+  const parts = [{ text: buildVisionPrompt(settings.dateFormat, Boolean(stampPhoto)) }]
 
   for (const photo of [frontPhoto, stampPhoto]) {
     const parsed = splitDataUrl(photo)
@@ -107,7 +114,7 @@ async function analyzeWithGemini({ frontPhoto, stampPhoto, settings }) {
 async function analyzeWithOpenAI({ frontPhoto, stampPhoto, settings }) {
   const apiKey = settings.openaiApiKey.trim()
   const model = settings.openaiModel || 'gpt-4o-mini'
-  const content = [{ type: 'text', text: buildVisionPrompt(settings.dateFormat) }]
+  const content = [{ type: 'text', text: buildVisionPrompt(settings.dateFormat, Boolean(stampPhoto)) }]
 
   for (const photo of [frontPhoto, stampPhoto]) {
     if (photo && photo.startsWith('data:')) {
@@ -162,6 +169,7 @@ export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
       confidence: 'medium',
       zone: 'fridge',
       openedDays: 5,
+      stampDateBox: null,
     }
   }
 
@@ -180,6 +188,7 @@ export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
     confidence: ['high', 'medium', 'low'].includes(result.confidence) ? result.confidence : 'medium',
     zone: ['fridge', 'shelf', 'freezer'].includes(result.zone) ? result.zone : 'fridge',
     openedDays: Number(result.openedDays) || 5,
+    stampDateBox: stampPhoto ? sanitizeStampDateBox(result.stampDateBox) : null,
   }
 }
 
@@ -300,6 +309,18 @@ function sanitizeLocalizationResult(raw) {
   return { productBox, shape, corners, excludeBoxes }
 }
 
+function sanitizeStampDateBox(rawBox) {
+  const box = normalizeBox1000(rawBox)
+  if (!box) return null
+  const [ymin, xmin, ymax, xmax] = box
+  const bw = xmax - xmin
+  const bh = ymax - ymin
+  // Reject implausibly tiny boxes (< 2.5% wide or < 1.5% tall) or whole-frame boxes (> 95% both axes)
+  if (bw < 25 || bh < 15) return null
+  if (bw > 950 && bh > 950) return null
+  return box
+}
+
 async function fetchWithTimeout(url, options, timeoutMs = 12000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -310,7 +331,7 @@ async function fetchWithTimeout(url, options, timeoutMs = 12000) {
   }
 }
 
-export async function locateProductPackaging({ imageSrc, settings }) {
+async function callSingleImageVisionJson({ imageSrc, settings, prompt, maxDim = 768 }) {
   if (!imageSrc || !settings) return null
   const provider = settings.aiProvider || 'gemini'
   const hasKey =
@@ -324,14 +345,7 @@ export async function locateProductPackaging({ imageSrc, settings }) {
       ? settings.openaiModel || 'gpt-4o-mini'
       : settings.geminiModel || DEFAULT_GEMINI_MODEL
 
-  const cacheKey = `${provider}:${model}:${imageSrc.length}:${imageSrc.slice(0, 64)}:${imageSrc.slice(-48)}`
-  if (packagingCache.has(cacheKey)) {
-    return packagingCache.get(cacheKey)
-  }
-
-  const dataUrl = await ensureJpegDataUrl(imageSrc, 768)
-  const prompt = buildLocalizationPrompt()
-  let parsed = null
+  const dataUrl = await ensureJpegDataUrl(imageSrc, maxDim)
 
   if (provider === 'openai') {
     const apiKey = settings.openaiApiKey.trim()
@@ -358,45 +372,68 @@ export async function locateProductPackaging({ imageSrc, settings }) {
     })
     if (!res.ok) return null
     const data = await res.json()
-    parsed = parseJsonLoose(data?.choices?.[0]?.message?.content || '')
-  } else {
-    const apiKey = settings.geminiApiKey.trim()
-    const imgPart = splitDataUrl(dataUrl)
-    if (!imgPart) return null
-    const parts = [
-      { text: prompt },
-      { inline_data: { mime_type: imgPart.mimeType, data: imgPart.base64 } },
-    ]
-    const buildReq = (targetModel) =>
-      fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          targetModel,
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-            },
-          }),
-        },
-      )
-
-    let res = await buildReq(model)
-    if (res.status === 404 && model !== DEFAULT_GEMINI_MODEL) {
-      res = await buildReq(DEFAULT_GEMINI_MODEL)
-    }
-    if (!res.ok) return null
-    const data = await res.json()
-    parsed = parseJsonLoose(data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+    return parseJsonLoose(data?.choices?.[0]?.message?.content || '')
   }
 
+  const apiKey = settings.geminiApiKey.trim()
+  const imgPart = splitDataUrl(dataUrl)
+  if (!imgPart) return null
+  const parts = [
+    { text: prompt },
+    { inline_data: { mime_type: imgPart.mimeType, data: imgPart.base64 } },
+  ]
+  const buildReq = (targetModel) =>
+    fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        targetModel,
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+    )
+
+  let res = await buildReq(model)
+  if (res.status === 404 && model !== DEFAULT_GEMINI_MODEL) {
+    res = await buildReq(DEFAULT_GEMINI_MODEL)
+  }
+  if (!res.ok) return null
+  const data = await res.json()
+  return parseJsonLoose(data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+}
+
+function makeImageCacheKey(prefix, imageSrc, settings) {
+  const provider = settings?.aiProvider || 'gemini'
+  const model =
+    provider === 'openai'
+      ? settings?.openaiModel || 'gpt-4o-mini'
+      : settings?.geminiModel || DEFAULT_GEMINI_MODEL
+  return `${prefix}:${provider}:${model}:${imageSrc.length}:${imageSrc.slice(0, 64)}:${imageSrc.slice(-48)}`
+}
+
+export async function locateProductPackaging({ imageSrc, settings }) {
+  if (!imageSrc || !settings) return null
+  const cacheKey = makeImageCacheKey('pkg', imageSrc, settings)
+  if (packagingCache.has(cacheKey)) {
+    return packagingCache.get(cacheKey)
+  }
+
+  const parsed = await callSingleImageVisionJson({
+    imageSrc,
+    settings,
+    prompt: buildLocalizationPrompt(),
+    maxDim: 768,
+  })
   const sanitized = sanitizeLocalizationResult(parsed)
   if (sanitized) {
-    if (packagingCache.size >= 12) {
+    if (packagingCache.size >= 16) {
       const oldestKey = packagingCache.keys().next().value
       packagingCache.delete(oldestKey)
     }
@@ -404,4 +441,46 @@ export async function locateProductPackaging({ imageSrc, settings }) {
   }
   return sanitized
 }
+
+function buildExpiryStampPrompt() {
+  return `Locate ONLY the printed expiry / best-before / use-by date stamp area in this photo.
+Return ONLY valid JSON with these exact keys (no markdown fences):
+{
+  "dateBox": [ymin, xmin, ymax, xmax],
+  "found": true | false
+}
+
+Coordinate rules (integers 0 to 1000, where 0 is top/left edge and 1000 is bottom/right edge):
+- dateBox: tight bounding box enclosing ONLY the printed expiry / best-before date and its immediate label (such as "EXP", "BB", "BEST BEFORE", "USE BY", "賞味期限", "消費期限", or the small dedicated white/contrast date strip containing the date).
+- Strictly EXCLUDE surrounding product packaging artwork, brand logos, nutrition tables, hands/fingers, and background outside the date strip.
+- If both MFG/production date and EXP/best-before date appear, frame ONLY the expiry/best-before date.
+- If no expiry date text is visible, set "found": false and "dateBox": [].`
+}
+
+export async function locateExpiryStamp({ imageSrc, settings }) {
+  if (!imageSrc || !settings) return null
+  const cacheKey = makeImageCacheKey('stamp', imageSrc, settings)
+  if (packagingCache.has(cacheKey)) {
+    return packagingCache.get(cacheKey)
+  }
+
+  const parsed = await callSingleImageVisionJson({
+    imageSrc,
+    settings,
+    prompt: buildExpiryStampPrompt(),
+    maxDim: 960,
+  })
+  if (!parsed || parsed.found === false) return null
+  const dateBox = sanitizeStampDateBox(parsed.dateBox)
+  if (!dateBox) return null
+
+  const result = { dateBox }
+  if (packagingCache.size >= 16) {
+    const oldestKey = packagingCache.keys().next().value
+    packagingCache.delete(oldestKey)
+  }
+  packagingCache.set(cacheKey, result)
+  return result
+}
+
 

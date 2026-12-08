@@ -685,6 +685,11 @@
   object-fit: cover;
 }
 
+.photo-slot.is-stamp img {
+  object-fit: contain;
+  background: #f5efe1;
+}
+
 .photo-slot-label {
   font-size: 0.8rem;
   font-weight: 700;
@@ -1528,5 +1533,9 @@
   padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 14px);
   border-top: 1px solid #ece3d1;
   background: #fffdf8;
+}
+
+.crop-overlay-actions.single-action {
+  grid-template-columns: 1fr;
 }
 

@@ -1,25 +1,35 @@
 import { useRef, useState } from 'react'
 import { Crop, Wand2, X } from 'lucide-react'
 
-const MIN_SPAN = 0.12
-
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v))
 }
 
-export default function PackagingCropModal({ imageSrc, onCancel, onExtract, onCropOnly }) {
-  const [box, setBox] = useState({ x1: 0.12, y1: 0.1, x2: 0.88, y2: 0.9 })
+export default function PackagingCropModal({
+  imageSrc,
+  mode = 'packaging',
+  onCancel,
+  onExtract,
+  onCropOnly,
+}) {
+  const isStamp = mode === 'stamp'
+  const minSpan = isStamp ? 0.06 : 0.12
+  const [box, setBox] = useState(
+    isStamp
+      ? { x1: 0.1, y1: 0.34, x2: 0.9, y2: 0.66 }
+      : { x1: 0.12, y1: 0.1, x2: 0.88, y2: 0.9 },
+  )
   const stageRef = useRef(null)
   const dragRef = useRef(null)
 
-  function beginDrag(e, mode) {
+  function beginDrag(e, dragMode) {
     e.preventDefault()
     e.stopPropagation()
     const rect = stageRef.current?.getBoundingClientRect()
     if (!rect || !rect.width || !rect.height) return
     e.currentTarget.setPointerCapture?.(e.pointerId)
     dragRef.current = {
-      mode,
+      mode: dragMode,
       startX: e.clientX,
       startY: e.clientY,
       rect,
@@ -50,10 +60,10 @@ export default function PackagingCropModal({ imageSrc, onCancel, onExtract, onCr
     }
 
     let { x1, y1, x2, y2 } = init
-    if (drag.mode.includes('w')) x1 = clamp(init.x1 + dx, 0, init.x2 - MIN_SPAN)
-    if (drag.mode.includes('e')) x2 = clamp(init.x2 + dx, init.x1 + MIN_SPAN, 1)
-    if (drag.mode.includes('n')) y1 = clamp(init.y1 + dy, 0, init.y2 - MIN_SPAN)
-    if (drag.mode.includes('s')) y2 = clamp(init.y2 + dy, init.y1 + MIN_SPAN, 1)
+    if (drag.mode.includes('w')) x1 = clamp(init.x1 + dx, 0, init.x2 - minSpan)
+    if (drag.mode.includes('e')) x2 = clamp(init.x2 + dx, init.x1 + minSpan, 1)
+    if (drag.mode.includes('n')) y1 = clamp(init.y1 + dy, 0, init.y2 - minSpan)
+    if (drag.mode.includes('s')) y2 = clamp(init.y2 + dy, init.y1 + minSpan, 1)
     setBox({ x1, y1, x2, y2 })
   }
 
@@ -66,8 +76,12 @@ export default function PackagingCropModal({ imageSrc, onCancel, onExtract, onCr
       <div className="crop-overlay-panel" onClick={(e) => e.stopPropagation()}>
         <div className="crop-overlay-header">
           <div>
-            <h3>Frame Product Packaging</h3>
-            <p>Drag corners around the product to leave out hands &amp; clutter</p>
+            <h3>{isStamp ? 'Frame Expiry Date' : 'Frame Product Packaging'}</h3>
+            <p>
+              {isStamp
+                ? 'Drag corners tightly around just the printed date'
+                : 'Drag corners around the product to leave out hands & clutter'}
+            </p>
           </div>
           <button type="button" className="sheet-close-btn" onClick={onCancel} aria-label="Close">
             <X size={18} />
@@ -82,7 +96,11 @@ export default function PackagingCropModal({ imageSrc, onCancel, onExtract, onCr
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
           >
-            <img src={imageSrc} alt="Frame product packaging" draggable={false} />
+            <img
+              src={imageSrc}
+              alt={isStamp ? 'Frame expiry date stamp' : 'Frame product packaging'}
+              draggable={false}
+            />
 
             <div
               className="crop-selection-box"
@@ -131,23 +149,36 @@ export default function PackagingCropModal({ imageSrc, onCancel, onExtract, onCr
           </div>
         </div>
 
-        <div className="crop-overlay-actions">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => onCropOnly(box)}
-          >
-            <Crop size={15} />
-            <span>Crop Only</span>
-          </button>
-          <button
-            type="button"
-            className="btn-ai-scan"
-            onClick={() => onExtract(box)}
-          >
-            <Wand2 size={16} />
-            <span>Extract Packaging</span>
-          </button>
+        <div className={`crop-overlay-actions ${isStamp ? 'single-action' : ''}`}>
+          {isStamp ? (
+            <button
+              type="button"
+              className="btn-ai-scan"
+              onClick={() => onCropOnly(box)}
+            >
+              <Crop size={16} />
+              <span>Crop to Date</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => onCropOnly(box)}
+              >
+                <Crop size={15} />
+                <span>Crop Only</span>
+              </button>
+              <button
+                type="button"
+                className="btn-ai-scan"
+                onClick={() => onExtract(box)}
+              >
+                <Wand2 size={16} />
+                <span>Extract Packaging</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -8,7 +8,7 @@
  *   5. Warm Kitchen Shelf studio card compositing with grounded shadow
  */
 
-import { locateProductPackaging } from './aiVision'
+import { locateExpiryStamp, locateProductPackaging } from './aiVision'
 import {
   pickContrastingBackdropColor,
   refineCutoutMatte,
@@ -412,3 +412,126 @@ export async function removePhotoBackground(imageSrc, optionsOrCallback) {
   onProgress?.('Polishing studio card…')
   return composeStudioCard(cutoutBlob, localRegion, 720)
 }
+
+/**
+ * Tightly crop an expiry date photo around ONLY the printed date area, preserving its natural
+ * wide/compact aspect ratio so the date digits fill the lightbox and detail view crisply.
+ * Accepts either a normalized 0..1000 `[ymin, xmin, ymax, xmax]` array (AI-detected, adds small
+ * safety margin) or a normalized 0..1 `{ x1, y1, x2, y2 }` object (manual crop, exact frame).
+ */
+export async function cropExpiryStampPhoto(imageSrc, box, options = {}) {
+  if (!imageSrc || !box) throw new Error('Missing photo or date region')
+  const img = await loadImageFromSrc(imageSrc)
+  const srcW = img.naturalWidth || img.width
+  const srcH = img.naturalHeight || img.height
+
+  let rawX1
+  let rawY1
+  let rawX2
+  let rawY2
+  let isManual = Boolean(options.isManualCrop)
+
+  if (Array.isArray(box) && box.length === 4) {
+    rawY1 = (box[0] / 1000) * srcH
+    rawX1 = (box[1] / 1000) * srcW
+    rawY2 = (box[2] / 1000) * srcH
+    rawX2 = (box[3] / 1000) * srcW
+  } else {
+    rawX1 = box.x1 * srcW
+    rawY1 = box.y1 * srcH
+    rawX2 = box.x2 * srcW
+    rawY2 = box.y2 * srcH
+    isManual = true
+  }
+
+  const bw = Math.max(12, rawX2 - rawX1)
+  const bh = Math.max(12, rawY2 - rawY1)
+
+  // Add subtle breathing room around AI-detected date boxes so leading/trailing digits never clip
+  const padX = isManual ? 0 : Math.min(srcW * 0.04, Math.max(8, bw * 0.08))
+  const padY = isManual ? 0 : Math.min(srcH * 0.04, Math.max(8, bh * 0.14))
+
+  const sx = Math.max(0, Math.round(rawX1 - padX))
+  const sy = Math.max(0, Math.round(rawY1 - padY))
+  const ex = Math.min(srcW, Math.round(rawX2 + padX))
+  const ey = Math.min(srcH, Math.round(rawY2 + padY))
+  const sw = Math.max(16, ex - sx)
+  const sh = Math.max(16, ey - sy)
+
+  // Scale cleanly for crisp mobile viewing (gently upscale tiny stamps up to 2.2x, cap max at 960px)
+  const maxDim = 960
+  const targetMinWidth = 720
+  let scale = 1
+  if (sw < targetMinWidth) {
+    scale = Math.min(2.2, targetMinWidth / sw, maxDim / Math.max(sw, sh))
+  } else if (Math.max(sw, sh) > maxDim) {
+    scale = maxDim / Math.max(sw, sh)
+  }
+
+  const outW = Math.max(32, Math.round(sw * scale))
+  const outH = Math.max(32, Math.round(sh * scale))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH)
+
+  return canvas.toDataURL('image/jpeg', 0.9)
+}
+
+/**
+ * Locate and tightly crop ONLY the printed expiry date stamp from a close-up photo.
+ * Returns `{ croppedUrl, found }`. If no AI key is set or no date is detected, returns `{ croppedUrl: null, found: false }`
+ * so callers can fall back cleanly to the interactive crop overlay.
+ */
+export async function extractExpiryStampPhoto(imageSrc, options = {}) {
+  if (!imageSrc) throw new Error('No expiry stamp photo provided')
+  const { settings = null, manualBox = null, dateBox = null, onProgress = null } = options
+
+  if (manualBox) {
+    onProgress?.('Cropping expiry date…')
+    const croppedUrl = await cropExpiryStampPhoto(imageSrc, manualBox, { isManualCrop: true })
+    return { croppedUrl, found: true }
+  }
+
+  if (dateBox) {
+    onProgress?.('Cropping to expiry date…')
+    const croppedUrl = await cropExpiryStampPhoto(imageSrc, dateBox, { isManualCrop: false })
+    return { croppedUrl, found: true }
+  }
+
+  if (!settings) {
+    return { croppedUrl: null, found: false }
+  }
+
+  const provider = settings.aiProvider || 'gemini'
+  const hasKey =
+    provider === 'openai'
+      ? Boolean(settings.openaiApiKey?.trim())
+      : Boolean(settings.geminiApiKey?.trim())
+  if (!hasKey) {
+    return { croppedUrl: null, found: false }
+  }
+
+  onProgress?.('Finding expiry date stamp…')
+  let localized = null
+  try {
+    localized = await locateExpiryStamp({ imageSrc, settings })
+  } catch {
+    localized = null
+  }
+
+  if (!localized?.dateBox) {
+    return { croppedUrl: null, found: false }
+  }
+
+  onProgress?.('Cropping to expiry date…')
+  const croppedUrl = await cropExpiryStampPhoto(imageSrc, localized.dateBox, {
+    isManualCrop: false,
+  })
+  return { croppedUrl, found: true }
+}
+

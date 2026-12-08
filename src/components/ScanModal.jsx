@@ -1,7 +1,21 @@
 import { useRef, useState } from 'react'
-import { Camera, Crop, ImagePlus, Loader2, RotateCcw, Sparkles, Wand2, X } from 'lucide-react'
+import {
+  Camera,
+  Crop,
+  ImagePlus,
+  Loader2,
+  RotateCcw,
+  ScanText,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react'
 import { analyzeFoodPhotos } from '../services/aiVision'
-import { cropPhotoToStudioCard, removePhotoBackground } from '../services/backgroundRemoval'
+import {
+  cropPhotoToStudioCard,
+  extractExpiryStampPhoto,
+  removePhotoBackground,
+} from '../services/backgroundRemoval'
 import { addDaysFromToday, compressImageFile } from '../utils/dates'
 import PackagingCropModal from './PackagingCropModal'
 
@@ -15,6 +29,9 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [frontPhoto, setFrontPhoto] = useState(editingItem?.photoUrl || '')
   const [originalFrontPhoto, setOriginalFrontPhoto] = useState(editingItem?.originalPhotoUrl || '')
   const [stampPhoto, setStampPhoto] = useState(editingItem?.stampPhotoUrl || '')
+  const [originalStampPhoto, setOriginalStampPhoto] = useState(
+    editingItem?.originalStampPhotoUrl || '',
+  )
   const [name, setName] = useState(editingItem?.name || '')
   const [description, setDescription] = useState(editingItem?.description || '')
   const [expiryDate, setExpiryDate] = useState(editingItem?.expiryDate || addDaysFromToday(7))
@@ -30,7 +47,9 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [analyzing, setAnalyzing] = useState(false)
   const [removingBg, setRemovingBg] = useState(false)
   const [bgProgress, setBgProgress] = useState('')
-  const [cropOpen, setCropOpen] = useState(false)
+  const [croppingStamp, setCroppingStamp] = useState(false)
+  const [stampProgress, setStampProgress] = useState('')
+  const [cropTarget, setCropTarget] = useState(null) // null | 'front' | 'stamp'
   const [aiStatus, setAiStatus] = useState(null) // { type: 'ok' | 'demo' | 'error', text }
 
   const frontCamRef = useRef(null)
@@ -38,9 +57,14 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const stampCamRef = useRef(null)
   const stampGalleryRef = useRef(null)
 
+  const hasAiKey =
+    settings.aiProvider === 'openai'
+      ? Boolean(settings.openaiApiKey?.trim())
+      : Boolean(settings.geminiApiKey?.trim())
+
   async function handleRemoveBg(sourcePhoto = frontPhoto, manualBox = null) {
     if (!sourcePhoto || removingBg) return
-    setCropOpen(false)
+    setCropTarget(null)
     setRemovingBg(true)
     setBgProgress('Preparing extraction…')
     setAiStatus(null)
@@ -67,7 +91,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   async function handleCropOnly(manualBox) {
     const backup = originalFrontPhoto || frontPhoto
     if (!backup || removingBg) return
-    setCropOpen(false)
+    setCropTarget(null)
     setRemovingBg(true)
     setBgProgress('Cropping packaging…')
     setAiStatus(null)
@@ -92,12 +116,53 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
     setOriginalFrontPhoto('')
   }
 
+  async function handleCropStampToDate(sourcePhoto = stampPhoto, opts = {}) {
+    const { manualBox = null, dateBox = null, silent = false } = opts
+    if (!sourcePhoto || croppingStamp) return
+    setCropTarget(null)
+    setCroppingStamp(true)
+    setStampProgress(manualBox ? 'Cropping expiry date…' : 'Finding expiry date…')
+    if (!silent) setAiStatus(null)
+    try {
+      const backup = originalStampPhoto || sourcePhoto
+      const { croppedUrl, found } = await extractExpiryStampPhoto(backup, {
+        settings,
+        manualBox,
+        dateBox,
+        onProgress: (msg) => setStampProgress(msg),
+      })
+      if (found && croppedUrl) {
+        setOriginalStampPhoto(backup)
+        setStampPhoto(croppedUrl)
+      } else if (!silent) {
+        // Fall back seamlessly to manual crop frame if AI couldn't detect a date or no API key is set
+        setCropTarget('stamp')
+      }
+    } catch (err) {
+      if (!silent) {
+        setAiStatus({
+          type: 'error',
+          text: err.message || 'Could not crop expiry date photo.',
+        })
+      }
+    } finally {
+      setCroppingStamp(false)
+      setStampProgress('')
+    }
+  }
+
+  function handleUndoStampCrop() {
+    if (!originalStampPhoto) return
+    setStampPhoto(originalStampPhoto)
+    setOriginalStampPhoto('')
+  }
+
   async function handleFileSelect(e, target) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
     try {
-      const compressed = await compressImageFile(file, 960, 0.82)
+      const compressed = await compressImageFile(file, 960, 0.84)
       if (target === 'front') {
         setOriginalFrontPhoto('')
         setFrontPhoto(compressed)
@@ -105,7 +170,11 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
           handleRemoveBg(compressed)
         }
       } else {
+        setOriginalStampPhoto('')
         setStampPhoto(compressed)
+        if (hasAiKey) {
+          handleCropStampToDate(compressed, { silent: true })
+        }
       }
     } catch {
       setAiStatus({ type: 'error', text: 'Could not read that photo. Please try again.' })
@@ -114,14 +183,15 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
 
   async function handleAnalyze() {
     const ocrFront = originalFrontPhoto || frontPhoto
-    if (!ocrFront && !stampPhoto) {
+    const ocrStamp = originalStampPhoto || stampPhoto
+    if (!ocrFront && !ocrStamp) {
       setAiStatus({ type: 'error', text: 'Snap or pick at least one photo first.' })
       return
     }
     setAnalyzing(true)
     setAiStatus(null)
     try {
-      const result = await analyzeFoodPhotos({ frontPhoto: ocrFront, stampPhoto, settings })
+      const result = await analyzeFoodPhotos({ frontPhoto: ocrFront, stampPhoto: ocrStamp, settings })
       if (result.name) setName(result.name)
       if (result.description) setDescription(result.description)
       if (result.expiryDate) setExpiryDate(result.expiryDate)
@@ -130,6 +200,21 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       setConfidence(result.confidence || 'medium')
       if (result.zone) setZone(result.zone)
       if (result.openedDays) setOpenedDays(result.openedDays)
+
+      // If AI located the date stamp and it wasn't cropped yet, crop tightly to just the date
+      if (result.stampDateBox && ocrStamp && !originalStampPhoto) {
+        try {
+          const { croppedUrl } = await extractExpiryStampPhoto(ocrStamp, {
+            dateBox: result.stampDateBox,
+          })
+          if (croppedUrl) {
+            setOriginalStampPhoto(ocrStamp)
+            setStampPhoto(croppedUrl)
+          }
+        } catch {
+          // Non-fatal: keep original stamp photo
+        }
+      }
 
       if (result.isDemo) {
         setAiStatus({
@@ -173,17 +258,13 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       photoUrl: frontPhoto,
       originalPhotoUrl: originalFrontPhoto,
       stampPhotoUrl: stampPhoto,
+      originalStampPhotoUrl: originalStampPhoto,
       status: editingItem?.status || 'active',
       opened: editingItem?.opened || false,
       isSample: false,
       createdAt: editingItem?.createdAt || new Date().toISOString(),
     })
   }
-
-  const hasAiKey =
-    settings.aiProvider === 'openai'
-      ? Boolean(settings.openaiApiKey?.trim())
-      : Boolean(settings.geminiApiKey?.trim())
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -272,14 +353,17 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
               )}
             </div>
 
-            <div className={`photo-slot ${stampPhoto ? 'has-photo' : ''}`}>
+            <div className={`photo-slot is-stamp ${stampPhoto ? 'has-photo' : ''}`}>
               {stampPhoto ? (
                 <>
                   <img src={stampPhoto} alt="Expiry stamp close-up" />
                   <button
                     type="button"
                     className="photo-remove-btn"
-                    onClick={() => setStampPhoto('')}
+                    onClick={() => {
+                      setStampPhoto('')
+                      setOriginalStampPhoto('')
+                    }}
                     aria-label="Remove date stamp photo"
                   >
                     <X size={15} />
@@ -289,7 +373,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
                 <>
                   <Sparkles size={22} color="#8a7c6b" />
                   <span className="photo-slot-label">2. Date Close-Up</span>
-                  <span className="photo-slot-hint">Optional macro shot</span>
+                  <span className="photo-slot-hint">Auto-crops to date</span>
                   <div className="photo-slot-actions">
                     <button
                       type="button"
@@ -336,7 +420,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setCropOpen(true)}
+                  onClick={() => setCropTarget('front')}
                   title="Frame packaging manually"
                 >
                   <Crop size={14} />
@@ -352,12 +436,53 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
             </div>
           )}
 
+          {stampPhoto && (
+            <div className="bg-clean-row">
+              <button
+                id="crop-stamp-btn"
+                type="button"
+                className="btn-clean-bg"
+                onClick={() => handleCropStampToDate()}
+                disabled={croppingStamp}
+              >
+                {croppingStamp ? (
+                  <>
+                    <Loader2 size={15} className="spin" />
+                    <span>{stampProgress || 'Cropping to date…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ScanText size={15} />
+                    <span>{originalStampPhoto ? 'Re-crop Date' : 'Crop to Date'}</span>
+                  </>
+                )}
+              </button>
+              {!croppingStamp && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setCropTarget('stamp')}
+                  title="Frame expiry date manually"
+                >
+                  <Crop size={14} />
+                  <span>Crop</span>
+                </button>
+              )}
+              {originalStampPhoto && !croppingStamp && (
+                <button type="button" className="btn-secondary" onClick={handleUndoStampCrop}>
+                  <RotateCcw size={14} />
+                  <span>Undo</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             id="ai-analyze-btn"
             type="button"
             className="btn-ai-scan"
             onClick={handleAnalyze}
-            disabled={analyzing || removingBg || (!frontPhoto && !stampPhoto)}
+            disabled={analyzing || removingBg || croppingStamp || (!frontPhoto && !stampPhoto)}
           >
             {analyzing ? (
               <>
@@ -471,12 +596,22 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
         </form>
       </div>
 
-      {cropOpen && (originalFrontPhoto || frontPhoto) && (
+      {cropTarget === 'front' && (originalFrontPhoto || frontPhoto) && (
         <PackagingCropModal
+          mode="packaging"
           imageSrc={originalFrontPhoto || frontPhoto}
-          onCancel={() => setCropOpen(false)}
+          onCancel={() => setCropTarget(null)}
           onExtract={(box) => handleRemoveBg(originalFrontPhoto || frontPhoto, box)}
           onCropOnly={handleCropOnly}
+        />
+      )}
+
+      {cropTarget === 'stamp' && (originalStampPhoto || stampPhoto) && (
+        <PackagingCropModal
+          mode="stamp"
+          imageSrc={originalStampPhoto || stampPhoto}
+          onCancel={() => setCropTarget(null)}
+          onCropOnly={(box) => handleCropStampToDate(originalStampPhoto || stampPhoto, { manualBox: box })}
         />
       )}
     </div>

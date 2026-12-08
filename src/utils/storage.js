@@ -134,6 +134,10 @@ export function saveItems(items) {
       copy.stampPhotoId = copy.stampPhotoId || `stamp_${copy.id}`
       delete copy.stampPhotoUrl
     }
+    if (copy.originalStampPhotoUrl && copy.originalStampPhotoUrl.startsWith('data:')) {
+      copy.originalStampPhotoId = copy.originalStampPhotoId || `orig_stamp_${copy.id}`
+      delete copy.originalStampPhotoUrl
+    }
     return copy
   })
   localStorage.setItem(ITEMS_KEY, JSON.stringify(slim))
@@ -237,6 +241,9 @@ export async function hydrateItemsWithPhotos(items) {
       }
       if (!hydrated.stampPhotoUrl && hydrated.stampPhotoId) {
         hydrated.stampPhotoUrl = (await getLocalPhoto(hydrated.stampPhotoId)) || ''
+      }
+      if (!hydrated.originalStampPhotoUrl && hydrated.originalStampPhotoId) {
+        hydrated.originalStampPhotoUrl = (await getLocalPhoto(hydrated.originalStampPhotoId)) || ''
       }
       return hydrated
     }),

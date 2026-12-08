@@ -108,6 +108,13 @@ export default function App() {
       nextFood.stampPhotoId = nextFood.stampPhotoId || `stamp_${nextFood.id}`
       await putLocalPhoto(nextFood.stampPhotoId, nextFood.stampPhotoUrl)
     }
+    if (nextFood.originalStampPhotoUrl?.startsWith('data:')) {
+      nextFood.originalStampPhotoId = nextFood.originalStampPhotoId || `orig_stamp_${nextFood.id}`
+      await putLocalPhoto(nextFood.originalStampPhotoId, nextFood.originalStampPhotoUrl)
+    } else if (!nextFood.originalStampPhotoUrl && nextFood.originalStampPhotoId) {
+      await deleteLocalPhoto(nextFood.originalStampPhotoId)
+      nextFood.originalStampPhotoId = ''
+    }
 
     const exists = items.some((i) => i.id === nextFood.id)
     const nextItems = exists
@@ -179,7 +186,45 @@ export default function App() {
     autoSyncDrive(nextItems)
   }
 
-  async function handleUpdateItemPhoto(item, newPhotoUrl, originalPhotoUrl) {
+  async function handleUpdateItemPhoto(item, newPhotoUrl, originalPhotoUrl, target = 'front') {
+    if (target === 'stamp') {
+      const stampPhotoId = item.stampPhotoId || `stamp_${item.id}`
+      if (newPhotoUrl?.startsWith('data:')) {
+        await putLocalPhoto(stampPhotoId, newPhotoUrl)
+      }
+
+      let originalStampPhotoId = item.originalStampPhotoId || ''
+      let nextOriginalStampUrl = item.originalStampPhotoUrl || ''
+      if (originalPhotoUrl !== undefined) {
+        nextOriginalStampUrl = originalPhotoUrl
+        if (originalPhotoUrl?.startsWith('data:')) {
+          originalStampPhotoId = originalStampPhotoId || `orig_stamp_${item.id}`
+          await putLocalPhoto(originalStampPhotoId, originalPhotoUrl)
+        } else if (!originalPhotoUrl && originalStampPhotoId) {
+          await deleteLocalPhoto(originalStampPhotoId)
+          originalStampPhotoId = ''
+        }
+      }
+
+      const nextItems = items.map((i) =>
+        i.id === item.id
+          ? {
+              ...i,
+              stampPhotoId,
+              stampPhotoUrl: newPhotoUrl,
+              originalStampPhotoId,
+              originalStampPhotoUrl: nextOriginalStampUrl,
+              driveStampPhotoId: '',
+              driveStampPhotoUrl: '',
+            }
+          : i,
+      )
+      commitItems(nextItems)
+      showToast(`Updated expiry date photo for "${item.name}"`)
+      autoSyncDrive(nextItems)
+      return
+    }
+
     const photoId = item.photoId || `photo_${item.id}`
     if (newPhotoUrl?.startsWith('data:')) {
       await putLocalPhoto(photoId, newPhotoUrl)
@@ -220,6 +265,7 @@ export default function App() {
     if (item.photoId) await deleteLocalPhoto(item.photoId)
     if (item.originalPhotoId) await deleteLocalPhoto(item.originalPhotoId)
     if (item.stampPhotoId) await deleteLocalPhoto(item.stampPhotoId)
+    if (item.originalStampPhotoId) await deleteLocalPhoto(item.originalStampPhotoId)
     const nextItems = items.filter((i) => i.id !== item.id)
     commitItems(nextItems)
     showToast(`Deleted "${item.name}"`)
@@ -285,6 +331,7 @@ export default function App() {
       if (copy.photoUrl?.startsWith('data:')) delete copy.photoUrl
       if (copy.originalPhotoUrl?.startsWith('data:')) delete copy.originalPhotoUrl
       if (copy.stampPhotoUrl?.startsWith('data:')) delete copy.stampPhotoUrl
+      if (copy.originalStampPhotoUrl?.startsWith('data:')) delete copy.originalStampPhotoUrl
       return copy
     })
     const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), items: clean }, null, 2)], {
