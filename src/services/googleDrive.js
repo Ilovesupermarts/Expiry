@@ -170,7 +170,9 @@ export async function syncInventoryToDrive(items, folderName = 'Expiry Pantry') 
   const payloadItems = updatedItems.map((item) => {
     const clean = { ...item }
     if (clean.photoUrl?.startsWith('data:')) delete clean.photoUrl
+    if (clean.originalPhotoUrl?.startsWith('data:')) delete clean.originalPhotoUrl
     if (clean.stampPhotoUrl?.startsWith('data:')) delete clean.stampPhotoUrl
+    if (clean.originalStampPhotoUrl?.startsWith('data:')) delete clean.originalStampPhotoUrl
     return clean
   })
 

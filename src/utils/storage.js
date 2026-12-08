@@ -126,9 +126,17 @@ export function saveItems(items) {
       copy.photoId = copy.photoId || `photo_${copy.id}`
       delete copy.photoUrl
     }
+    if (copy.originalPhotoUrl && copy.originalPhotoUrl.startsWith('data:')) {
+      copy.originalPhotoId = copy.originalPhotoId || `orig_${copy.id}`
+      delete copy.originalPhotoUrl
+    }
     if (copy.stampPhotoUrl && copy.stampPhotoUrl.startsWith('data:')) {
       copy.stampPhotoId = copy.stampPhotoId || `stamp_${copy.id}`
       delete copy.stampPhotoUrl
+    }
+    if (copy.originalStampPhotoUrl && copy.originalStampPhotoUrl.startsWith('data:')) {
+      copy.originalStampPhotoId = copy.originalStampPhotoId || `orig_stamp_${copy.id}`
+      delete copy.originalStampPhotoUrl
     }
     return copy
   })
@@ -228,8 +236,14 @@ export async function hydrateItemsWithPhotos(items) {
       if (!hydrated.photoUrl && hydrated.photoId) {
         hydrated.photoUrl = (await getLocalPhoto(hydrated.photoId)) || ''
       }
+      if (!hydrated.originalPhotoUrl && hydrated.originalPhotoId) {
+        hydrated.originalPhotoUrl = (await getLocalPhoto(hydrated.originalPhotoId)) || ''
+      }
       if (!hydrated.stampPhotoUrl && hydrated.stampPhotoId) {
         hydrated.stampPhotoUrl = (await getLocalPhoto(hydrated.stampPhotoId)) || ''
+      }
+      if (!hydrated.originalStampPhotoUrl && hydrated.originalStampPhotoId) {
+        hydrated.originalStampPhotoUrl = (await getLocalPhoto(hydrated.originalStampPhotoId)) || ''
       }
       return hydrated
     }),

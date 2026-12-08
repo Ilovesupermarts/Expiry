@@ -116,8 +116,8 @@ export default function SettingsView({
         )}
         <label className="toggle-row" htmlFor="auto-remove-bg-toggle">
           <div>
-            <strong>Auto-remove photo background</strong>
-            <span>Cuts out products onto a clean studio card (free on-device AI · caches ~40 MB once)</span>
+            <strong>Auto-extract product packaging</strong>
+            <span>Isolates packaging onto a clean studio card (AI-guided + on-device cutout)</span>
           </div>
           <input
             id="auto-remove-bg-toggle"
