@@ -6,11 +6,15 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Loader2,
   MapPin,
   PackageOpen,
+  RotateCcw,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react'
+import { removePhotoBackground } from '../services/backgroundRemoval'
 import {
   addDaysFromToday,
   buildGoogleCalendarUrl,
@@ -28,14 +32,45 @@ export default function DetailModal({
   onMarkDiscarded,
   onToggleOpened,
   onShortenExpiry,
+  onUpdatePhoto,
   onDelete,
 }) {
   const [photoTab, setPhotoTab] = useState('front')
+  const [cleaningBg, setCleaningBg] = useState(false)
+  const [bgProgress, setBgProgress] = useState('')
+  const [bgError, setBgError] = useState('')
+  const [previousPhoto, setPreviousPhoto] = useState('')
+
   const stamp = getStampInfo(item.expiryDate)
   const hasBothPhotos = Boolean(item.photoUrl && item.stampPhotoUrl)
   const activePhoto = photoTab === 'stamp' && item.stampPhotoUrl ? item.stampPhotoUrl : item.photoUrl
 
   const suggestedOpenedDate = addDaysFromToday(item.openedDays || 5)
+
+  async function handleCleanExistingBg() {
+    if (!item.photoUrl || cleaningBg) return
+    setCleaningBg(true)
+    setBgError('')
+    setBgProgress('Preparing cutout…')
+    try {
+      const backup = previousPhoto || item.photoUrl
+      const cleaned = await removePhotoBackground(backup, (msg) => setBgProgress(msg))
+      setPreviousPhoto(backup)
+      await onUpdatePhoto(item, cleaned)
+    } catch (err) {
+      setBgError(err.message || 'Could not remove background on this device.')
+    } finally {
+      setCleaningBg(false)
+      setBgProgress('')
+    }
+  }
+
+  async function handleUndoBg() {
+    if (!previousPhoto) return
+    const restore = previousPhoto
+    setPreviousPhoto('')
+    await onUpdatePhoto(item, restore)
+  }
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -70,6 +105,41 @@ export default function DetailModal({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {item.photoUrl && photoTab === 'front' && (
+            <div className="bg-clean-row">
+              <button
+                type="button"
+                className="btn-clean-bg"
+                onClick={handleCleanExistingBg}
+                disabled={cleaningBg}
+              >
+                {cleaningBg ? (
+                  <>
+                    <Loader2 size={15} className="spin" />
+                    <span>{bgProgress || 'Removing background…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 size={15} />
+                    <span>{previousPhoto ? 'Re-clean Background' : 'Remove Background'}</span>
+                  </>
+                )}
+              </button>
+              {previousPhoto && !cleaningBg && (
+                <button type="button" className="btn-secondary" onClick={handleUndoBg}>
+                  <RotateCcw size={14} />
+                  <span>Undo</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {bgError && (
+            <div className="ai-banner error">
+              <span>{bgError}</span>
             </div>
           )}
 

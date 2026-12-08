@@ -114,6 +114,18 @@ export default function SettingsView({
             />
           </div>
         )}
+        <label className="toggle-row" htmlFor="auto-remove-bg-toggle">
+          <div>
+            <strong>Auto-remove photo background</strong>
+            <span>Cuts out products onto a clean studio card (free on-device AI · caches ~40 MB once)</span>
+          </div>
+          <input
+            id="auto-remove-bg-toggle"
+            type="checkbox"
+            checked={Boolean(settings.autoRemoveBg)}
+            onChange={(e) => onUpdateSettings({ ...settings, autoRemoveBg: e.target.checked })}
+          />
+        </label>
       </div>
 
       {/* Google Drive Photo Hosting */}
