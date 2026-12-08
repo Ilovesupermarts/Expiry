@@ -6,7 +6,7 @@ import {
   requestNotificationAccess,
   triggerBrowserAlert,
 } from '../services/reminders'
-import { buildGoogleCalendarUrl, formatReadableDate, getStampInfo } from '../utils/dates'
+import { buildGoogleCalendarUrl, formatReadableDate, formatZoneLabel, getStampInfo } from '../utils/dates'
 
 export default function AlertsView({ urgentItems, settings, onUpdateSettings, onToast }) {
   const [copied, setCopied] = useState(false)
@@ -96,7 +96,7 @@ export default function AlertsView({ urgentItems, settings, onUpdateSettings, on
                   </span>
                   <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{item.name}</div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                    {item.spot || item.zone} · {formatReadableDate(item.expiryDate)}
+                    {formatZoneLabel(item.zone)} · {formatReadableDate(item.expiryDate)}
                   </div>
                 </div>
                 <a

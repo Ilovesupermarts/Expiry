@@ -1,4 +1,4 @@
-import { formatReadableDate, getDaysRemaining } from '../utils/dates'
+import { formatReadableDate, formatZoneLabel, getDaysRemaining } from '../utils/dates'
 
 export function getUrgentItems(items, defaultLeadDays = 5) {
   return items
@@ -32,7 +32,7 @@ export function triggerBrowserAlert(urgentItems) {
   const first = urgentItems[0]
   const more = urgentItems.length > 1 ? ` + ${urgentItems.length - 1} more` : ''
   new Notification(`Eat soon: ${first.name}${more}`, {
-    body: `${first.spot || first.zone} · Expires ${formatReadableDate(first.expiryDate)}`,
+    body: `${formatZoneLabel(first.zone)} · Expires ${formatReadableDate(first.expiryDate)}`,
   })
   return true
 }
@@ -50,9 +50,9 @@ export function buildMailtoDigestUrl(urgentItems, email = '') {
             : item.daysLeft === 0
               ? 'USE TODAY'
               : `in ${item.daysLeft} day(s)`
-        return `- ${item.name} (${when} · ${formatReadableDate(item.expiryDate)}) — ${
-          item.spot || item.zone
-        }`
+        return `- ${item.name} (${when} · ${formatReadableDate(item.expiryDate)}) — ${formatZoneLabel(
+          item.zone,
+        )}`
       })
     : ['No items expiring soon right now!']
 
@@ -95,7 +95,7 @@ function sendExpiryDigest() {
 
   const list = urgent.map(function(x) {
     const label = x.diff < 0 ? 'EXPIRED' : x.diff === 0 ? 'USE TODAY' : x.diff + ' DAYS LEFT';
-    return '• [' + label + '] ' + x.item.name + ' (' + (x.item.spot || x.item.zone) + ') — ' + x.item.expiryDate;
+    return '• [' + label + '] ' + x.item.name + ' (' + (x.item.zone || 'Kitchen') + ') — ' + x.item.expiryDate;
   }).join('\\n');
 
   MailApp.sendEmail(

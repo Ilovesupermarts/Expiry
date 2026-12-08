@@ -29,9 +29,7 @@ Return ONLY valid JSON with these exact keys (no markdown fences):
   "dateType": "Best Before" | "Use By" | "Expiry" | "Sell By" | "Estimated",
   "confidence": "high" | "medium" | "low",
   "zone": "fridge" | "shelf" | "freezer",
-  "spotSuggestion": "Specific kitchen spot, e.g. 'Fridge Door', 'Fridge Crisper', 'Top Pantry Shelf'",
-  "openedDays": number of days item typically stays fresh after opening (integer, e.g. 5),
-  "useTip": "One short cheerful kitchen tip or meal idea to use this item up before it expires"
+  "openedDays": number of days item typically stays fresh after opening (integer, e.g. 5)
 }
 
 Important rules:
@@ -153,9 +151,7 @@ export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
       dateType: 'Best Before',
       confidence: 'medium',
       zone: 'fridge',
-      spotSuggestion: 'Fridge · Middle shelf',
       openedDays: 5,
-      useTip: 'Keep toward the front of the shelf so it stays top of mind!',
     }
   }
 
@@ -173,8 +169,6 @@ export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
     dateType: result.dateType || 'Best Before',
     confidence: ['high', 'medium', 'low'].includes(result.confidence) ? result.confidence : 'medium',
     zone: ['fridge', 'shelf', 'freezer'].includes(result.zone) ? result.zone : 'fridge',
-    spotSuggestion: result.spotSuggestion || 'Fridge',
     openedDays: Number(result.openedDays) || 5,
-    useTip: result.useTip || '',
   }
 }

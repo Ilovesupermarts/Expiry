@@ -51,11 +51,10 @@ function sendExpiryDigest() {
       urgent.push({
         name: item.name || 'Unnamed Food',
         description: item.description || '',
-        spot: item.spot || item.zone || 'Kitchen',
+        zone: item.zone ? item.zone.charAt(0).toUpperCase() + item.zone.slice(1) : 'Kitchen',
         expiryDate: item.expiryDate,
         diffDays: diffDays,
         opened: !!item.opened,
-        useTip: item.useTip || '',
       });
     }
   });
@@ -104,13 +103,10 @@ function sendExpiryDigest() {
             '</p>'
           : '') +
         '<p style="margin:0;font-size:13px;color:#6E6254;">Location: <strong>' +
-        u.spot +
+        u.zone +
         '</strong> · Date: ' +
         u.expiryDate +
         '</p>' +
-        (u.useTip
-          ? '<p style="margin:6px 0 0;font-size:13px;color:#2E6F4E;">Idea: ' + u.useTip + '</p>'
-          : '') +
         '</div>'
       );
     })
