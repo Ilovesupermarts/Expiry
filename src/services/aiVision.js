@@ -51,9 +51,29 @@ function parseJsonLoose(text) {
   return JSON.parse(slice)
 }
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite'
+
+async function callGeminiModel({ apiKey, model, parts }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model,
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`
+
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+      },
+    }),
+  })
+}
+
 async function analyzeWithGemini({ frontPhoto, stampPhoto, settings }) {
   const apiKey = settings.geminiApiKey.trim()
-  const model = settings.geminiModel || 'gemini-2.5-flash'
+  const model = settings.geminiModel || DEFAULT_GEMINI_MODEL
   const parts = [{ text: buildVisionPrompt(settings.dateFormat) }]
 
   for (const photo of [frontPhoto, stampPhoto]) {
@@ -68,21 +88,11 @@ async function analyzeWithGemini({ frontPhoto, stampPhoto, settings }) {
     }
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`
+  let res = await callGeminiModel({ apiKey, model, parts })
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  })
+  if (res.status === 404 && model !== DEFAULT_GEMINI_MODEL) {
+    res = await callGeminiModel({ apiKey, model: DEFAULT_GEMINI_MODEL, parts })
+  }
 
   if (!res.ok) {
     const errText = await res.text()

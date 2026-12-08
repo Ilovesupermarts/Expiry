@@ -8,7 +8,7 @@ const STORE_NAME = 'photos'
 export const DEFAULT_SETTINGS = {
   aiProvider: 'gemini',
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.5-flash-lite',
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   dateFormat: 'auto', // 'auto' | 'DMY' | 'MDY'
@@ -138,7 +138,12 @@ export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
     if (!raw) return { ...DEFAULT_SETTINGS }
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+    if (merged.geminiModel === 'gemini-2.5-flash' || merged.geminiModel === 'gemini-2.0-flash') {
+      merged.geminiModel = 'gemini-3.5-flash-lite'
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
+    }
+    return merged
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
