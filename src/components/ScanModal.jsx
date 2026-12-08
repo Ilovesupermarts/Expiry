@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
-import { Camera, ImagePlus, Loader2, RotateCcw, Sparkles, Wand2, X } from 'lucide-react'
+import { Camera, Crop, ImagePlus, Loader2, RotateCcw, Sparkles, Wand2, X } from 'lucide-react'
 import { analyzeFoodPhotos } from '../services/aiVision'
-import { removePhotoBackground } from '../services/backgroundRemoval'
+import { cropPhotoToStudioCard, removePhotoBackground } from '../services/backgroundRemoval'
 import { addDaysFromToday, compressImageFile } from '../utils/dates'
+import PackagingCropModal from './PackagingCropModal'
 
 const ZONES = [
   { id: 'fridge', label: 'Fridge' },
@@ -12,7 +13,7 @@ const ZONES = [
 
 export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [frontPhoto, setFrontPhoto] = useState(editingItem?.photoUrl || '')
-  const [originalFrontPhoto, setOriginalFrontPhoto] = useState('')
+  const [originalFrontPhoto, setOriginalFrontPhoto] = useState(editingItem?.originalPhotoUrl || '')
   const [stampPhoto, setStampPhoto] = useState(editingItem?.stampPhotoUrl || '')
   const [name, setName] = useState(editingItem?.name || '')
   const [description, setDescription] = useState(editingItem?.description || '')
@@ -29,6 +30,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [analyzing, setAnalyzing] = useState(false)
   const [removingBg, setRemovingBg] = useState(false)
   const [bgProgress, setBgProgress] = useState('')
+  const [cropOpen, setCropOpen] = useState(false)
   const [aiStatus, setAiStatus] = useState(null) // { type: 'ok' | 'demo' | 'error', text }
 
   const frontCamRef = useRef(null)
@@ -36,20 +38,47 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const stampCamRef = useRef(null)
   const stampGalleryRef = useRef(null)
 
-  async function handleRemoveBg(sourcePhoto = frontPhoto) {
+  async function handleRemoveBg(sourcePhoto = frontPhoto, manualBox = null) {
     if (!sourcePhoto || removingBg) return
+    setCropOpen(false)
     setRemovingBg(true)
-    setBgProgress('Preparing cutout…')
+    setBgProgress('Preparing extraction…')
     setAiStatus(null)
     try {
       const backup = originalFrontPhoto || sourcePhoto
-      const cleaned = await removePhotoBackground(backup, (msg) => setBgProgress(msg))
+      const cleaned = await removePhotoBackground(backup, {
+        settings,
+        manualBox,
+        onProgress: (msg) => setBgProgress(msg),
+      })
       setOriginalFrontPhoto(backup)
       setFrontPhoto(cleaned)
     } catch (err) {
       setAiStatus({
         type: 'error',
-        text: err.message || 'Could not remove background on this device. Keeping original photo.',
+        text: err.message || 'Could not extract packaging on this device. Keeping original photo.',
+      })
+    } finally {
+      setRemovingBg(false)
+      setBgProgress('')
+    }
+  }
+
+  async function handleCropOnly(manualBox) {
+    const backup = originalFrontPhoto || frontPhoto
+    if (!backup || removingBg) return
+    setCropOpen(false)
+    setRemovingBg(true)
+    setBgProgress('Cropping packaging…')
+    setAiStatus(null)
+    try {
+      const cropped = await cropPhotoToStudioCard(backup, manualBox, 720)
+      setOriginalFrontPhoto(backup)
+      setFrontPhoto(cropped)
+    } catch (err) {
+      setAiStatus({
+        type: 'error',
+        text: err.message || 'Could not crop that photo.',
       })
     } finally {
       setRemovingBg(false)
@@ -142,6 +171,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       openedDays: Number(openedDays) || 5,
       remindDaysBefore: Number(remindDaysBefore) || 3,
       photoUrl: frontPhoto,
+      originalPhotoUrl: originalFrontPhoto,
       stampPhotoUrl: stampPhoto,
       status: editingItem?.status || 'active',
       opened: editingItem?.opened || false,
@@ -293,15 +323,26 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
                 {removingBg ? (
                   <>
                     <Loader2 size={15} className="spin" />
-                    <span>{bgProgress || 'Removing background…'}</span>
+                    <span>{bgProgress || 'Extracting packaging…'}</span>
                   </>
                 ) : (
                   <>
                     <Wand2 size={15} />
-                    <span>{originalFrontPhoto ? 'Re-clean Background' : 'Remove Background'}</span>
+                    <span>{originalFrontPhoto ? 'Re-extract' : 'Extract Packaging'}</span>
                   </>
                 )}
               </button>
+              {!removingBg && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setCropOpen(true)}
+                  title="Frame packaging manually"
+                >
+                  <Crop size={14} />
+                  <span>Crop</span>
+                </button>
+              )}
               {originalFrontPhoto && !removingBg && (
                 <button type="button" className="btn-secondary" onClick={handleUndoBg}>
                   <RotateCcw size={14} />
@@ -429,6 +470,15 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
           </button>
         </form>
       </div>
+
+      {cropOpen && (originalFrontPhoto || frontPhoto) && (
+        <PackagingCropModal
+          imageSrc={originalFrontPhoto || frontPhoto}
+          onCancel={() => setCropOpen(false)}
+          onExtract={(box) => handleRemoveBg(originalFrontPhoto || frontPhoto, box)}
+          onCropOnly={handleCropOnly}
+        />
+      )}
     </div>
   )
 }

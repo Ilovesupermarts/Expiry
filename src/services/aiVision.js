@@ -182,3 +182,226 @@ export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
     openedDays: Number(result.openedDays) || 5,
   }
 }
+
+const packagingCache = new Map()
+
+function buildLocalizationPrompt() {
+  return `Locate ONLY the single primary food or drink product packaging in this photo.
+Return ONLY valid JSON with these exact keys (no markdown fences):
+{
+  "productBox": [ymin, xmin, ymax, xmax],
+  "shape": "rect" | "contour",
+  "corners": [[y, x], [y, x], [y, x], [y, x]],
+  "excludeBoxes": [[ymin, xmin, ymax, xmax]]
+}
+
+Coordinate rules (integers 0 to 1000, where 0 is top/left edge and 1000 is bottom/right edge):
+- productBox: tight bounding box around ONLY the main food/drink packaging itself. Strictly EXCLUDE human hands, thumbs, fingers, wrists holding it, other neighboring or background products, loose caps, bowls, utensils, table surfaces, and cast shadows.
+- shape: "rect" ONLY if the packaging silhouette is a clean 4-sided rectangle/quadrilateral (such as a front-facing snack box, tea box, flat packet, or bar). Use "contour" for jars, bottles, cans, yogurt tubs, crinkled pouches, bags, 3D angled cartons with protruding caps, or irregular shapes.
+- corners: when shape is "rect", return the 4 outer corners of the packaging in clockwise order [topLeft, topRight, bottomRight, bottomLeft] as [y, x] integers (0-1000). If a finger slightly overlaps one corner, follow the true straight edge of the packaging. When shape is "contour", return [].
+- excludeBoxes: list tight [ymin, xmin, ymax, xmax] boxes for any hands, fingers, or separate nearby/background objects that are near or touching the main product packaging (empty array [] if the background is already clean).`
+}
+
+async function ensureJpegDataUrl(imageSrc, maxDim = 768) {
+  if (!imageSrc) return ''
+  let srcToLoad = imageSrc
+  let objectUrl = ''
+
+  if (!imageSrc.startsWith('data:') && !imageSrc.startsWith('blob:')) {
+    try {
+      const res = await fetch(imageSrc)
+      if (res.ok) {
+        objectUrl = URL.createObjectURL(await res.blob())
+        srcToLoad = objectUrl
+      }
+    } catch {
+      // Fall back to direct image load
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      let width = img.naturalWidth || img.width
+      let height = img.naturalHeight || img.height
+      if (!width || !height) {
+        reject(new Error('Invalid image dimensions'))
+        return
+      }
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width)
+          width = maxDim
+        } else {
+          width = Math.round((width * maxDim) / height)
+          height = maxDim
+        }
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0, width, height)
+      resolve(canvas.toDataURL('image/jpeg', 0.82))
+    }
+    img.onerror = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      reject(new Error('Could not decode photo for packaging detection'))
+    }
+    img.src = srcToLoad
+  })
+}
+
+function normalizeBox1000(raw) {
+  if (!Array.isArray(raw) || raw.length !== 4) return null
+  const nums = raw.map(Number)
+  if (nums.some((n) => !Number.isFinite(n))) return null
+  const maxVal = Math.max(...nums)
+  const scale = maxVal > 0 && maxVal <= 1.05 ? 1000 : 1
+  const ymin = Math.max(0, Math.min(1000, Math.round(nums[0] * scale)))
+  const xmin = Math.max(0, Math.min(1000, Math.round(nums[1] * scale)))
+  const ymax = Math.max(0, Math.min(1000, Math.round(nums[2] * scale)))
+  const xmax = Math.max(0, Math.min(1000, Math.round(nums[3] * scale)))
+  if (xmax <= xmin || ymax <= ymin) return null
+  return [ymin, xmin, ymax, xmax]
+}
+
+function sanitizeLocalizationResult(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const productBox = normalizeBox1000(raw.productBox)
+  if (!productBox) return null
+  const [ymin, xmin, ymax, xmax] = productBox
+  const bw = xmax - xmin
+  const bh = ymax - ymin
+  // Reject implausibly tiny boxes (< 8% of frame)
+  if (bw < 80 || bh < 80) return null
+
+  const shape = raw.shape === 'rect' ? 'rect' : 'contour'
+  let corners = []
+  if (shape === 'rect' && Array.isArray(raw.corners) && raw.corners.length === 4) {
+    const flat = raw.corners.flat().map(Number)
+    if (flat.length === 8 && flat.every(Number.isFinite)) {
+      const maxVal = Math.max(...flat)
+      const scale = maxVal > 0 && maxVal <= 1.05 ? 1000 : 1
+      corners = raw.corners.map(([y, x]) => [
+        Math.max(0, Math.min(1000, Math.round(Number(y) * scale))),
+        Math.max(0, Math.min(1000, Math.round(Number(x) * scale))),
+      ])
+    }
+  }
+
+  const excludeBoxes = Array.isArray(raw.excludeBoxes)
+    ? raw.excludeBoxes
+        .map(normalizeBox1000)
+        .filter((box) => box && box[2] - box[0] >= 18 && box[3] - box[1] >= 18)
+    : []
+
+  return { productBox, shape, corners, excludeBoxes }
+}
+
+async function fetchWithTimeout(url, options, timeoutMs = 12000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function locateProductPackaging({ imageSrc, settings }) {
+  if (!imageSrc || !settings) return null
+  const provider = settings.aiProvider || 'gemini'
+  const hasKey =
+    provider === 'openai'
+      ? Boolean(settings.openaiApiKey?.trim())
+      : Boolean(settings.geminiApiKey?.trim())
+  if (!hasKey) return null
+
+  const model =
+    provider === 'openai'
+      ? settings.openaiModel || 'gpt-4o-mini'
+      : settings.geminiModel || DEFAULT_GEMINI_MODEL
+
+  const cacheKey = `${provider}:${model}:${imageSrc.length}:${imageSrc.slice(0, 64)}:${imageSrc.slice(-48)}`
+  if (packagingCache.has(cacheKey)) {
+    return packagingCache.get(cacheKey)
+  }
+
+  const dataUrl = await ensureJpegDataUrl(imageSrc, 768)
+  const prompt = buildLocalizationPrompt()
+  let parsed = null
+
+  if (provider === 'openai') {
+    const apiKey = settings.openaiApiKey.trim()
+    const res = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } },
+            ],
+          },
+        ],
+      }),
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+    parsed = parseJsonLoose(data?.choices?.[0]?.message?.content || '')
+  } else {
+    const apiKey = settings.geminiApiKey.trim()
+    const imgPart = splitDataUrl(dataUrl)
+    if (!imgPart) return null
+    const parts = [
+      { text: prompt },
+      { inline_data: { mime_type: imgPart.mimeType, data: imgPart.base64 } },
+    ]
+    const buildReq = (targetModel) =>
+      fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          targetModel,
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        },
+      )
+
+    let res = await buildReq(model)
+    if (res.status === 404 && model !== DEFAULT_GEMINI_MODEL) {
+      res = await buildReq(DEFAULT_GEMINI_MODEL)
+    }
+    if (!res.ok) return null
+    const data = await res.json()
+    parsed = parseJsonLoose(data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+  }
+
+  const sanitized = sanitizeLocalizationResult(parsed)
+  if (sanitized) {
+    if (packagingCache.size >= 12) {
+      const oldestKey = packagingCache.keys().next().value
+      packagingCache.delete(oldestKey)
+    }
+    packagingCache.set(cacheKey, sanitized)
+  }
+  return sanitized
+}
+

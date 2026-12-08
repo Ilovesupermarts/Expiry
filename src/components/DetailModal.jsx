@@ -3,6 +3,7 @@ import {
   CalendarPlus,
   Check,
   Cloud,
+  Crop,
   Download,
   Edit3,
   ExternalLink,
@@ -14,7 +15,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { removePhotoBackground } from '../services/backgroundRemoval'
+import { cropPhotoToStudioCard, removePhotoBackground } from '../services/backgroundRemoval'
 import {
   addDaysFromToday,
   buildGoogleCalendarUrl,
@@ -23,9 +24,11 @@ import {
   formatZoneLabel,
   getStampInfo,
 } from '../utils/dates'
+import PackagingCropModal from './PackagingCropModal'
 
 export default function DetailModal({
   item,
+  settings,
   onClose,
   onEdit,
   onMarkEaten,
@@ -39,7 +42,8 @@ export default function DetailModal({
   const [cleaningBg, setCleaningBg] = useState(false)
   const [bgProgress, setBgProgress] = useState('')
   const [bgError, setBgError] = useState('')
-  const [previousPhoto, setPreviousPhoto] = useState('')
+  const [cropOpen, setCropOpen] = useState(false)
+  const [previousPhoto, setPreviousPhoto] = useState(item.originalPhotoUrl || '')
 
   const stamp = getStampInfo(item.expiryDate)
   const hasBothPhotos = Boolean(item.photoUrl && item.stampPhotoUrl)
@@ -47,18 +51,42 @@ export default function DetailModal({
 
   const suggestedOpenedDate = addDaysFromToday(item.openedDays || 5)
 
-  async function handleCleanExistingBg() {
+  async function handleCleanExistingBg(manualBox = null) {
     if (!item.photoUrl || cleaningBg) return
+    setCropOpen(false)
     setCleaningBg(true)
     setBgError('')
-    setBgProgress('Preparing cutout…')
+    setBgProgress('Preparing extraction…')
     try {
       const backup = previousPhoto || item.photoUrl
-      const cleaned = await removePhotoBackground(backup, (msg) => setBgProgress(msg))
+      const cleaned = await removePhotoBackground(backup, {
+        settings,
+        manualBox,
+        onProgress: (msg) => setBgProgress(msg),
+      })
       setPreviousPhoto(backup)
-      await onUpdatePhoto(item, cleaned)
+      await onUpdatePhoto(item, cleaned, backup)
     } catch (err) {
-      setBgError(err.message || 'Could not remove background on this device.')
+      setBgError(err.message || 'Could not extract packaging on this device.')
+    } finally {
+      setCleaningBg(false)
+      setBgProgress('')
+    }
+  }
+
+  async function handleCropOnly(manualBox) {
+    const backup = previousPhoto || item.photoUrl
+    if (!backup || cleaningBg) return
+    setCropOpen(false)
+    setCleaningBg(true)
+    setBgError('')
+    setBgProgress('Cropping packaging…')
+    try {
+      const cropped = await cropPhotoToStudioCard(backup, manualBox, 720)
+      setPreviousPhoto(backup)
+      await onUpdatePhoto(item, cropped, backup)
+    } catch (err) {
+      setBgError(err.message || 'Could not crop that photo.')
     } finally {
       setCleaningBg(false)
       setBgProgress('')
@@ -69,7 +97,7 @@ export default function DetailModal({
     if (!previousPhoto) return
     const restore = previousPhoto
     setPreviousPhoto('')
-    await onUpdatePhoto(item, restore)
+    await onUpdatePhoto(item, restore, '')
   }
 
   return (
@@ -113,21 +141,32 @@ export default function DetailModal({
               <button
                 type="button"
                 className="btn-clean-bg"
-                onClick={handleCleanExistingBg}
+                onClick={() => handleCleanExistingBg()}
                 disabled={cleaningBg}
               >
                 {cleaningBg ? (
                   <>
                     <Loader2 size={15} className="spin" />
-                    <span>{bgProgress || 'Removing background…'}</span>
+                    <span>{bgProgress || 'Extracting packaging…'}</span>
                   </>
                 ) : (
                   <>
                     <Wand2 size={15} />
-                    <span>{previousPhoto ? 'Re-clean Background' : 'Remove Background'}</span>
+                    <span>{previousPhoto ? 'Re-extract' : 'Extract Packaging'}</span>
                   </>
                 )}
               </button>
+              {!cleaningBg && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setCropOpen(true)}
+                  title="Frame packaging manually"
+                >
+                  <Crop size={14} />
+                  <span>Crop</span>
+                </button>
+              )}
               {previousPhoto && !cleaningBg && (
                 <button type="button" className="btn-secondary" onClick={handleUndoBg}>
                   <RotateCcw size={14} />
@@ -283,6 +322,15 @@ export default function DetailModal({
           </button>
         </div>
       </div>
+
+      {cropOpen && (previousPhoto || item.photoUrl) && (
+        <PackagingCropModal
+          imageSrc={previousPhoto || item.photoUrl}
+          onCancel={() => setCropOpen(false)}
+          onExtract={(box) => handleCleanExistingBg(box)}
+          onCropOnly={handleCropOnly}
+        />
+      )}
     </div>
   )
 }

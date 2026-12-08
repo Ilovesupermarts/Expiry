@@ -97,6 +97,13 @@ export default function App() {
       nextFood.photoId = nextFood.photoId || `photo_${nextFood.id}`
       await putLocalPhoto(nextFood.photoId, nextFood.photoUrl)
     }
+    if (nextFood.originalPhotoUrl?.startsWith('data:')) {
+      nextFood.originalPhotoId = nextFood.originalPhotoId || `orig_${nextFood.id}`
+      await putLocalPhoto(nextFood.originalPhotoId, nextFood.originalPhotoUrl)
+    } else if (!nextFood.originalPhotoUrl && nextFood.originalPhotoId) {
+      await deleteLocalPhoto(nextFood.originalPhotoId)
+      nextFood.originalPhotoId = ''
+    }
     if (nextFood.stampPhotoUrl?.startsWith('data:')) {
       nextFood.stampPhotoId = nextFood.stampPhotoId || `stamp_${nextFood.id}`
       await putLocalPhoto(nextFood.stampPhotoId, nextFood.stampPhotoUrl)
@@ -172,17 +179,33 @@ export default function App() {
     autoSyncDrive(nextItems)
   }
 
-  async function handleUpdateItemPhoto(item, newPhotoUrl) {
+  async function handleUpdateItemPhoto(item, newPhotoUrl, originalPhotoUrl) {
     const photoId = item.photoId || `photo_${item.id}`
     if (newPhotoUrl?.startsWith('data:')) {
       await putLocalPhoto(photoId, newPhotoUrl)
     }
+
+    let originalPhotoId = item.originalPhotoId || ''
+    let nextOriginalUrl = item.originalPhotoUrl || ''
+    if (originalPhotoUrl !== undefined) {
+      nextOriginalUrl = originalPhotoUrl
+      if (originalPhotoUrl?.startsWith('data:')) {
+        originalPhotoId = originalPhotoId || `orig_${item.id}`
+        await putLocalPhoto(originalPhotoId, originalPhotoUrl)
+      } else if (!originalPhotoUrl && originalPhotoId) {
+        await deleteLocalPhoto(originalPhotoId)
+        originalPhotoId = ''
+      }
+    }
+
     const nextItems = items.map((i) =>
       i.id === item.id
         ? {
             ...i,
             photoId,
             photoUrl: newPhotoUrl,
+            originalPhotoId,
+            originalPhotoUrl: nextOriginalUrl,
             drivePhotoId: '',
             drivePhotoUrl: '',
           }
@@ -195,6 +218,7 @@ export default function App() {
 
   async function handleDeleteItem(item) {
     if (item.photoId) await deleteLocalPhoto(item.photoId)
+    if (item.originalPhotoId) await deleteLocalPhoto(item.originalPhotoId)
     if (item.stampPhotoId) await deleteLocalPhoto(item.stampPhotoId)
     const nextItems = items.filter((i) => i.id !== item.id)
     commitItems(nextItems)
@@ -259,6 +283,7 @@ export default function App() {
     const clean = items.map((i) => {
       const copy = { ...i }
       if (copy.photoUrl?.startsWith('data:')) delete copy.photoUrl
+      if (copy.originalPhotoUrl?.startsWith('data:')) delete copy.originalPhotoUrl
       if (copy.stampPhotoUrl?.startsWith('data:')) delete copy.stampPhotoUrl
       return copy
     })
@@ -528,6 +553,7 @@ export default function App() {
         {selectedItem && (
           <DetailModal
             item={selectedItem}
+            settings={settings}
             onClose={() => setSelectedItemId(null)}
             onEdit={(card) => {
               setEditingItem(card)

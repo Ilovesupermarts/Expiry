@@ -1,7 +1,19 @@
 /**
- * On-device AI background removal + warm studio card compositing.
- * Uses @imgly/background-removal lazily so the initial bundle stays tiny.
+ * AI-guided + on-device product packaging extraction and warm studio card compositing.
+ * Pipeline:
+ *   1. Optional semantic packaging localization (Gemini/OpenAI or manual crop box)
+ *   2. Focused crop + contrasting backdrop suppression of hands & neighboring clutter
+ *   3. High-precision on-device segmentation (@imgly/background-removal isnet_fp16 w/ quint8 fallback)
+ *   4. Deterministic matte refinement (haze removal, primary component isolation, hole fill, defringing)
+ *   5. Warm Kitchen Shelf studio card compositing with grounded shadow
  */
+
+import { locateProductPackaging } from './aiVision'
+import {
+  pickContrastingBackdropColor,
+  refineCutoutMatte,
+  suppressExteriorClutter,
+} from './matteRefinement'
 
 async function sourceToBlob(imageSrc) {
   const res = await fetch(imageSrc)
@@ -25,51 +37,184 @@ function loadBitmapFromBlob(blob) {
   })
 }
 
-function findOpaqueBounds(ctx, width, height) {
-  const { data } = ctx.getImageData(0, 0, width, height)
-  let minX = width
-  let minY = height
-  let maxX = 0
-  let maxY = 0
-  let found = false
+function loadImageDirectly(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('Could not decode photo for extraction'))
+    img.src = src
+  })
+}
 
-  for (let y = 0; y < height; y += 1) {
-    const rowOffset = y * width * 4
-    for (let x = 0; x < width; x += 1) {
-      const alpha = data[rowOffset + x * 4 + 3]
-      if (alpha > 24) {
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (y < minY) minY = y
-        if (y > maxY) maxY = y
-        found = true
-      }
-    }
+async function loadImageFromSrc(imageSrc) {
+  if (imageSrc.startsWith('data:') || imageSrc.startsWith('blob:')) {
+    return loadImageDirectly(imageSrc)
   }
-
-  if (!found || maxX <= minX || maxY <= minY) {
-    return { x: 0, y: 0, w: width, h: height }
-  }
-
-  return {
-    x: minX,
-    y: minY,
-    w: maxX - minX + 1,
-    h: maxY - minY + 1,
+  try {
+    const blob = await sourceToBlob(imageSrc)
+    return await loadBitmapFromBlob(blob)
+  } catch {
+    return loadImageDirectly(imageSrc)
   }
 }
 
-async function composeStudioCard(cutoutBlob, size = 720) {
+function canvasToBlob(canvas, type = 'image/png', quality = 0.95) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) resolve(blob)
+        else reject(new Error('Could not encode image buffer'))
+      },
+      type,
+      quality,
+    )
+  })
+}
+
+function toPixelBox(box1000, width, height) {
+  return {
+    x1: (box1000[1] / 1000) * width,
+    y1: (box1000[0] / 1000) * height,
+    x2: (box1000[3] / 1000) * width,
+    y2: (box1000[2] / 1000) * height,
+  }
+}
+
+/**
+ * Build a focused, clutter-suppressed crop around the detected/manual packaging box
+ * so IS-Net runs at maximum effective resolution with zero surrounding hands or snacks.
+ */
+async function prepareFocusedInput(sourceImg, localized) {
+  const srcW = sourceImg.naturalWidth || sourceImg.width
+  const srcH = sourceImg.naturalHeight || sourceImg.height
+
+  const rawBox = toPixelBox(localized.productBox, srcW, srcH)
+  const bw = Math.max(16, rawBox.x2 - rawBox.x1)
+  const bh = Math.max(16, rawBox.y2 - rawBox.y1)
+
+  // Add ~16% clean studio breathing room on all 4 sides so IS-Net has crisp backdrop context
+  const pad = Math.max(28, Math.round(Math.max(bw, bh) * 0.16))
+  const cropX = Math.round(rawBox.x1 - pad)
+  const cropY = Math.round(rawBox.y1 - pad)
+  const cropW = Math.round(bw + pad * 2)
+  const cropH = Math.round(bh + pad * 2)
+
+  // Cap working buffer to 1024px (IS-Net's native input size) for fast mobile execution
+  const maxDim = 1024
+  const scale = Math.min(1, maxDim / Math.max(cropW, cropH))
+  const outW = Math.max(64, Math.round(cropW * scale))
+  const outH = Math.max(64, Math.round(cropH * scale))
+
+  const mapX = (sx) => (sx - cropX) * scale
+  const mapY = (sy) => (sy - cropY) * scale
+
+  const localRegion = {
+    isManualCrop: Boolean(localized.isManualCrop),
+    shape: localized.shape || 'contour',
+    productBox: {
+      x1: mapX(rawBox.x1),
+      y1: mapY(rawBox.y1),
+      x2: mapX(rawBox.x2),
+      y2: mapY(rawBox.y2),
+    },
+    corners: Array.isArray(localized.corners)
+      ? localized.corners.map(([y, x]) => ({
+          x: mapX((x / 1000) * srcW),
+          y: mapY((y / 1000) * srcH),
+        }))
+      : [],
+    excludeBoxes: Array.isArray(localized.excludeBoxes)
+      ? localized.excludeBoxes.map((b) => {
+          const pb = toPixelBox(b, srcW, srcH)
+          return {
+            x1: mapX(pb.x1),
+            y1: mapY(pb.y1),
+            x2: mapX(pb.x2),
+            y2: mapY(pb.y2),
+          }
+        })
+      : [],
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+
+  // Draw the source image offset into the padded focused canvas
+  ctx.clearRect(0, 0, outW, outH)
+  ctx.drawImage(sourceImg, -cropX * scale, -cropY * scale, srcW * scale, srcH * scale)
+
+  const imgData = ctx.getImageData(0, 0, outW, outH)
+  const backdropRgb = pickContrastingBackdropColor(
+    imgData.data,
+    outW,
+    outH,
+    localRegion.productBox,
+  )
+
+  // Fill any out-of-frame padding pixels (alpha === 0) with the contrasting backdrop color
+  const d = imgData.data
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 250) {
+      const a = d[i + 3] / 255
+      d[i] = Math.round(d[i] * a + backdropRgb[0] * (1 - a))
+      d[i + 1] = Math.round(d[i + 1] * a + backdropRgb[1] * (1 - a))
+      d[i + 2] = Math.round(d[i + 2] * a + backdropRgb[2] * (1 - a))
+      d[i + 3] = 255
+    }
+  }
+
+  // Smoothly suppress hands, neighboring items, and clutter outside the packaging region
+  suppressExteriorClutter(d, outW, outH, localRegion, backdropRgb)
+  ctx.putImageData(imgData, 0, 0)
+
+  const inputBlob = await canvasToBlob(canvas, 'image/png', 1)
+  return { inputBlob, localRegion }
+}
+
+async function runSegmentationWithFallback(removeBackground, inputBlob, onProgress) {
+  const buildConfig = (model) => ({
+    model,
+    rescale: true,
+    output: {
+      format: 'image/png',
+      quality: 1,
+    },
+    progress: (key, current, total) => {
+      if (!onProgress) return
+      if (key.startsWith('fetch:') && total > 0) {
+        const pct = Math.min(99, Math.round((current / total) * 100))
+        onProgress(`Caching AI cutout model… ${pct}%`)
+      } else if (key.startsWith('compute:')) {
+        onProgress('Extracting product packaging…')
+      }
+    },
+  })
+
+  try {
+    return await removeBackground(inputBlob, buildConfig('isnet_fp16'))
+  } catch {
+    onProgress?.('Retrying with lightweight cutout model…')
+    return removeBackground(inputBlob, buildConfig('isnet_quint8'))
+  }
+}
+
+async function composeStudioCard(cutoutBlob, localRegion, size = 720) {
   const img = await loadBitmapFromBlob(cutoutBlob)
 
-  // Draw cutout onto temp canvas to measure tight foreground bounds
+  // Draw raw cutout onto temp canvas, then run full matte refinement
   const temp = document.createElement('canvas')
   temp.width = img.naturalWidth || img.width
   temp.height = img.naturalHeight || img.height
   const tempCtx = temp.getContext('2d', { willReadFrequently: true })
   tempCtx.drawImage(img, 0, 0)
 
-  const bounds = findOpaqueBounds(tempCtx, temp.width, temp.height)
+  const imgData = tempCtx.getImageData(0, 0, temp.width, temp.height)
+  const bounds = refineCutoutMatte(imgData.data, temp.width, temp.height, {
+    region: localRegion,
+  })
+  tempCtx.putImageData(imgData, 0, 0)
 
   // Compose onto warm Kitchen Shelf cream studio square
   const canvas = document.createElement('canvas')
@@ -91,7 +236,7 @@ async function composeStudioCard(cutoutBlob, size = 720) {
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, size, size)
 
-  // Fit foreground nicely with ~9% breathing room on each side
+  // Fit foreground cleanly with ~9% breathing room on each side
   const padding = size * 0.09
   const maxBox = size - padding * 2
   const scale = Math.min(maxBox / bounds.w, maxBox / bounds.h)
@@ -100,42 +245,170 @@ async function composeStudioCard(cutoutBlob, size = 720) {
   const drawX = (size - drawW) / 2
   const drawY = (size - drawH) / 2
 
-  // Gentle natural drop shadow beneath the cut-out product
+  // Subtle grounded contact shadow ellipse right under the product base
   ctx.save()
-  ctx.shadowColor = 'rgba(43, 33, 24, 0.2)'
-  ctx.shadowBlur = 22
+  const shadowCx = size * 0.5
+  const shadowCy = drawY + drawH - 2
+  const shadowRx = Math.max(24, drawW * 0.4)
+  const shadowRy = Math.max(8, Math.min(18, drawH * 0.035))
+  const contactGrad = ctx.createRadialGradient(
+    shadowCx,
+    shadowCy,
+    shadowRx * 0.1,
+    shadowCx,
+    shadowCy,
+    shadowRx,
+  )
+  contactGrad.addColorStop(0, 'rgba(43, 33, 24, 0.16)')
+  contactGrad.addColorStop(0.65, 'rgba(43, 33, 24, 0.06)')
+  contactGrad.addColorStop(1, 'rgba(43, 33, 24, 0)')
+  ctx.translate(shadowCx, shadowCy)
+  ctx.scale(1, shadowRy / shadowRx)
+  ctx.beginPath()
+  ctx.arc(0, 0, shadowRx, 0, Math.PI * 2)
+  ctx.fillStyle = contactGrad
+  ctx.fill()
+  ctx.restore()
+
+  // Crisp natural studio drop shadow beneath the cleaned cut-out product
+  ctx.save()
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.shadowColor = 'rgba(43, 33, 24, 0.16)'
+  ctx.shadowBlur = 18
   ctx.shadowOffsetX = 0
-  ctx.shadowOffsetY = 9
+  ctx.shadowOffsetY = 7
   ctx.drawImage(temp, bounds.x, bounds.y, bounds.w, bounds.h, drawX, drawY, drawW, drawH)
   ctx.restore()
 
-  return canvas.toDataURL('image/jpeg', 0.86)
+  return canvas.toDataURL('image/jpeg', 0.88)
 }
 
-export async function removePhotoBackground(imageSrc, onProgress) {
+/**
+ * Instant rectangular crop composited cleanly onto the Kitchen Shelf studio card (no AI wait).
+ */
+export async function cropPhotoToStudioCard(imageSrc, manualBox, size = 720) {
+  if (!imageSrc || !manualBox) throw new Error('Missing photo or crop box')
+  const img = await loadImageFromSrc(imageSrc)
+  const srcW = img.naturalWidth || img.width
+  const srcH = img.naturalHeight || img.height
+
+  const sx = Math.max(0, Math.round(manualBox.x1 * srcW))
+  const sy = Math.max(0, Math.round(manualBox.y1 * srcH))
+  const sw = Math.max(16, Math.round((manualBox.x2 - manualBox.x1) * srcW))
+  const sh = Math.max(16, Math.round((manualBox.y2 - manualBox.y1) * srcH))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+
+  const grad = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.44,
+    size * 0.08,
+    size * 0.5,
+    size * 0.5,
+    size * 0.72,
+  )
+  grad.addColorStop(0, '#FFFDF7')
+  grad.addColorStop(1, '#F1E8D6')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, size, size)
+
+  const padding = size * 0.08
+  const maxBox = size - padding * 2
+  const scale = Math.min(maxBox / sw, maxBox / sh)
+  const drawW = sw * scale
+  const drawH = sh * scale
+  const drawX = (size - drawW) / 2
+  const drawY = (size - drawH) / 2
+
+  ctx.save()
+  ctx.shadowColor = 'rgba(43, 33, 24, 0.18)'
+  ctx.shadowBlur = 18
+  ctx.shadowOffsetX = 0
+  ctx.shadowOffsetY = 7
+  ctx.beginPath()
+  ctx.roundRect(drawX, drawY, drawW, drawH, 12)
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+  ctx.restore()
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(drawX, drawY, drawW, drawH, 12)
+  ctx.clip()
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(img, sx, sy, sw, sh, drawX, drawY, drawW, drawH)
+  ctx.restore()
+
+  return canvas.toDataURL('image/jpeg', 0.88)
+}
+
+/**
+ * Extract the primary product packaging onto a clean warm studio card.
+ * Accepts either `(imageSrc, onProgress)` or `(imageSrc, { settings, manualBox, onProgress })`.
+ */
+export async function removePhotoBackground(imageSrc, optionsOrCallback) {
   if (!imageSrc) throw new Error('No photo provided')
+
+  const options =
+    typeof optionsOrCallback === 'function'
+      ? { onProgress: optionsOrCallback }
+      : optionsOrCallback || {}
+  const { settings = null, manualBox = null, onProgress = null } = options
+
+  let localized = null
+  if (manualBox) {
+    localized = {
+      isManualCrop: true,
+      shape: 'contour',
+      productBox: [
+        Math.round(manualBox.y1 * 1000),
+        Math.round(manualBox.x1 * 1000),
+        Math.round(manualBox.y2 * 1000),
+        Math.round(manualBox.x2 * 1000),
+      ],
+      corners: [],
+      excludeBoxes: [],
+    }
+  } else if (settings) {
+    const provider = settings.aiProvider || 'gemini'
+    const hasKey =
+      provider === 'openai'
+        ? Boolean(settings.openaiApiKey?.trim())
+        : Boolean(settings.geminiApiKey?.trim())
+    if (hasKey) {
+      onProgress?.('Locating product packaging…')
+      try {
+        localized = await locateProductPackaging({ imageSrc, settings })
+      } catch {
+        // Non-fatal: gracefully fall back to pure on-device extraction
+        localized = null
+      }
+    }
+  }
 
   onProgress?.('Loading AI cutout engine…')
   const { removeBackground } = await import('@imgly/background-removal')
-  const inputBlob = await sourceToBlob(imageSrc)
 
-  const cutoutBlob = await removeBackground(inputBlob, {
-    model: 'isnet_quint8',
-    output: {
-      format: 'image/png',
-      quality: 0.9,
-    },
-    progress: (key, current, total) => {
-      if (!onProgress) return
-      if (key.startsWith('fetch:') && total > 0) {
-        const pct = Math.min(99, Math.round((current / total) * 100))
-        onProgress(`Caching AI cutout model… ${pct}%`)
-      } else if (key.startsWith('compute:')) {
-        onProgress('Cutting out product…')
-      }
-    },
-  })
+  let inputBlob
+  let localRegion = null
+
+  if (localized?.productBox) {
+    onProgress?.('Isolating packaging frame…')
+    const sourceImg = await loadImageFromSrc(imageSrc)
+    const prepared = await prepareFocusedInput(sourceImg, localized)
+    inputBlob = prepared.inputBlob
+    localRegion = prepared.localRegion
+  } else {
+    inputBlob = await sourceToBlob(imageSrc)
+  }
+
+  const cutoutBlob = await runSegmentationWithFallback(removeBackground, inputBlob, onProgress)
 
   onProgress?.('Polishing studio card…')
-  return composeStudioCard(cutoutBlob, 720)
+  return composeStudioCard(cutoutBlob, localRegion, 720)
 }
