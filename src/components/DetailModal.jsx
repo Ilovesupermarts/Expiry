@@ -16,6 +16,7 @@ import {
   buildGoogleCalendarUrl,
   downloadIcsReminder,
   formatReadableDate,
+  formatZoneLabel,
   getStampInfo,
 } from '../utils/dates'
 
@@ -88,7 +89,7 @@ export default function DetailModal({
 
             <div className="card-location">
               <MapPin size={15} />
-              <span>{item.spot || item.zone}</span>
+              <span>{formatZoneLabel(item.zone)}</span>
               {item.opened && (
                 <span className="opened-dot-tag" style={{ marginLeft: 'auto' }}>
                   Opened
@@ -126,13 +127,6 @@ export default function DetailModal({
                   Update expiry to {formatReadableDate(suggestedOpenedDate)}
                 </button>
               </div>
-            </div>
-          )}
-
-          {item.useTip && (
-            <div className="tip-box">
-              <strong>Use-It-Up Idea</strong>
-              {item.useTip}
             </div>
           )}
 

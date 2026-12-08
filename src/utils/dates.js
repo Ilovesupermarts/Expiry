@@ -110,6 +110,13 @@ function getReminderDateStr(item) {
   return toDateString(chosen).replace(/-/g, '')
 }
 
+export function formatZoneLabel(zone) {
+  if (zone === 'fridge') return 'Fridge'
+  if (zone === 'shelf') return 'Shelf'
+  if (zone === 'freezer') return 'Freezer'
+  return 'Kitchen'
+}
+
 export function buildGoogleCalendarUrl(item) {
   const dateCompact = getReminderDateStr(item)
   const nextDay = (() => {
@@ -123,8 +130,7 @@ export function buildGoogleCalendarUrl(item) {
   const details = [
     item.description ? `Notes: ${item.description}` : '',
     `Expires: ${formatReadableDate(item.expiryDate)}`,
-    `Location: ${item.spot || item.zone || 'Kitchen'}`,
-    item.useTip ? `Idea: ${item.useTip}` : '',
+    `Location: ${formatZoneLabel(item.zone)}`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -145,8 +151,7 @@ export function downloadIcsReminder(item) {
   const desc = [
     item.description || '',
     `Expires on ${formatReadableDate(item.expiryDate)}`,
-    `Location: ${item.spot || item.zone || 'Kitchen'}`,
-    item.useTip ? `Use idea: ${item.useTip}` : '',
+    `Location: ${formatZoneLabel(item.zone)}`,
   ]
     .filter(Boolean)
     .join('\n')

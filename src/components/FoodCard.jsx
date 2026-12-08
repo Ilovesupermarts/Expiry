@@ -1,5 +1,5 @@
 import { Check, MapPin, PackageOpen, Utensils } from 'lucide-react'
-import { getStampInfo } from '../utils/dates'
+import { formatZoneLabel, getStampInfo } from '../utils/dates'
 
 export default function FoodCard({ item, onSelect, onMarkEaten, onToggleOpened }) {
   const stamp = getStampInfo(item.expiryDate)
@@ -40,7 +40,7 @@ export default function FoodCard({ item, onSelect, onMarkEaten, onToggleOpened }
 
         <div className="card-location">
           <MapPin size={14} strokeWidth={2.4} />
-          <span>{item.spot || item.zone}</span>
+          <span>{formatZoneLabel(item.zone)}</span>
         </div>
 
         <div className="card-quick-actions" onClick={(e) => e.stopPropagation()}>

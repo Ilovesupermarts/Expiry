@@ -299,7 +299,7 @@ export default function App() {
       return (
         item.name?.toLowerCase().includes(q) ||
         item.description?.toLowerCase().includes(q) ||
-        item.spot?.toLowerCase().includes(q)
+        item.zone?.toLowerCase().includes(q)
       )
     })
 

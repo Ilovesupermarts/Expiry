@@ -19,9 +19,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [dateType, setDateType] = useState(editingItem?.dateType || 'Best Before')
   const [confidence, setConfidence] = useState(editingItem?.confidence || '')
   const [zone, setZone] = useState(editingItem?.zone || 'fridge')
-  const [spot, setSpot] = useState(editingItem?.spot || 'Fridge · Middle shelf')
   const [openedDays, setOpenedDays] = useState(editingItem?.openedDays || 5)
-  const [useTip, setUseTip] = useState(editingItem?.useTip || '')
   const [remindDaysBefore, setRemindDaysBefore] = useState(
     editingItem?.remindDaysBefore ?? settings.defaultRemindDays ?? 3,
   )
@@ -63,9 +61,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       setDateType(result.dateType || 'Best Before')
       setConfidence(result.confidence || 'medium')
       if (result.zone) setZone(result.zone)
-      if (result.spotSuggestion) setSpot(result.spotSuggestion)
       if (result.openedDays) setOpenedDays(result.openedDays)
-      if (result.useTip) setUseTip(result.useTip)
 
       if (result.isDemo) {
         setAiStatus({
@@ -87,15 +83,6 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
     }
   }
 
-  function handleZonePick(nextZone) {
-    setZone(nextZone)
-    if (!spot || spot.startsWith('Fridge') || spot.startsWith('Top Pantry') || spot.startsWith('Freezer')) {
-      if (nextZone === 'fridge') setSpot('Fridge · Middle shelf')
-      if (nextZone === 'shelf') setSpot('Top Pantry Shelf')
-      if (nextZone === 'freezer') setSpot('Freezer Drawer')
-    }
-  }
-
   function handleSubmit(e) {
     e.preventDefault()
     if (!name.trim()) {
@@ -113,9 +100,7 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       dateType,
       confidence,
       zone,
-      spot: spot.trim() || (zone === 'fridge' ? 'Fridge' : zone === 'freezer' ? 'Freezer' : 'Pantry Shelf'),
       openedDays: Number(openedDays) || 5,
-      useTip: useTip.trim(),
       remindDaysBefore: Number(remindDaysBefore) || 3,
       photoUrl: frontPhoto,
       stampPhotoUrl: stampPhoto,
@@ -358,40 +343,12 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
                     key={z.id}
                     type="button"
                     className={`zone-chip ${z.id} ${zone === z.id ? 'selected' : ''}`}
-                    onClick={() => handleZonePick(z.id)}
+                    onClick={() => setZone(z.id)}
                   >
                     {z.label}
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="food-spot-input">
-                Exact Shelf Spot
-              </label>
-              <input
-                id="food-spot-input"
-                className="field-input"
-                type="text"
-                placeholder="e.g. Fridge Crisper, Top Pantry Shelf"
-                value={spot}
-                onChange={(e) => setSpot(e.target.value)}
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="food-tip-input">
-                Use-It-Up Tip (optional)
-              </label>
-              <input
-                id="food-tip-input"
-                className="field-input"
-                type="text"
-                placeholder="Quick recipe or storage reminder"
-                value={useTip}
-                onChange={(e) => setUseTip(e.target.value)}
-              />
             </div>
           </div>
 
