@@ -1,0 +1,53 @@
+.setup-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 2rem 1.25rem;
+}
+
+.setup-card {
+  width: 100%;
+  max-width: 520px;
+  background: #ffffff;
+  border: 1px solid #e6e1d6;
+  border-radius: 16px;
+  padding: 2rem;
+  box-shadow: 0 8px 24px rgba(31, 41, 36, 0.05);
+}
+
+.setup-eyebrow {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #296649;
+  margin-bottom: 0.5rem;
+}
+
+.setup-card h1 {
+  font-size: 1.875rem;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.5rem;
+}
+
+.setup-subtitle {
+  color: #55615a;
+  margin-bottom: 1.5rem;
+}
+
+.setup-roadmap {
+  list-style: none;
+  display: grid;
+  gap: 0.625rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid #efeae0;
+  color: #2f3b35;
+  font-size: 0.9375rem;
+}
+
+.setup-roadmap li::before {
+  content: '•';
+  color: #296649;
+  font-weight: 700;
+  margin-right: 0.625rem;
+}
