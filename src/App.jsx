@@ -7,6 +7,7 @@ import DetailModal from './components/DetailModal'
 import FolderTabs from './components/FolderTabs'
 import FoodCard from './components/FoodCard'
 import Header from './components/Header'
+import PhotoLightbox from './components/PhotoLightbox'
 import SavedView from './components/SavedView'
 import ScanModal from './components/ScanModal'
 import SettingsView from './components/SettingsView'
@@ -41,6 +42,7 @@ export default function App() {
   const [scanOpen, setScanOpen] = useState(false)
   const [editingItem, setEditingItem] = useState(null)
   const [selectedItemId, setSelectedItemId] = useState(null)
+  const [lightboxItemId, setLightboxItemId] = useState(null)
   const [openedPromptItem, setOpenedPromptItem] = useState(null)
 
   const [driveConnected, setDriveConnected] = useState(false)
@@ -339,6 +341,11 @@ export default function App() {
     [items, selectedItemId],
   )
 
+  const lightboxItem = useMemo(
+    () => items.find((i) => i.id === lightboxItemId) || null,
+    [items, lightboxItemId],
+  )
+
   return (
     <div className="app-stage">
       <div className="phone-shell">
@@ -449,6 +456,7 @@ export default function App() {
                       key={item.id}
                       item={item}
                       onSelect={(card) => setSelectedItemId(card.id)}
+                      onPhotoClick={(card) => setLightboxItemId(card.id)}
                       onMarkEaten={handleMarkEaten}
                       onToggleOpened={handleToggleOpened}
                     />
@@ -532,6 +540,10 @@ export default function App() {
             onUpdatePhoto={handleUpdateItemPhoto}
             onDelete={handleDeleteItem}
           />
+        )}
+
+        {lightboxItem && (
+          <PhotoLightbox item={lightboxItem} onClose={() => setLightboxItemId(null)} />
         )}
 
         {toast && (
