@@ -93,8 +93,9 @@ export default function SettingsView({
                 value={settings.geminiModel}
                 onChange={(e) => onUpdateSettings({ ...settings, geminiModel: e.target.value })}
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recommended)</option>
+                <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
               </select>
             </div>
           </>
