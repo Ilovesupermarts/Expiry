@@ -1001,6 +1001,36 @@ function buildFamilyStampPrompt() {
   );
 }
 
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+];
+
+function isRetryableGeminiStatus(statusCode) {
+  return (
+    statusCode === 429 ||
+    statusCode === 500 ||
+    statusCode === 502 ||
+    statusCode === 503 ||
+    statusCode === 504
+  );
+}
+
+function buildGeminiModelChain(primaryModel) {
+  const candidates = [primaryModel].concat(GEMINI_FALLBACK_MODELS);
+  const seen = {};
+  const chain = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const m = String(candidates[i] || '').trim();
+    if (m && !seen[m]) {
+      seen[m] = true;
+      chain.push(m);
+    }
+  }
+  return chain;
+}
+
 function callGeminiFromAppsScript(apiKey, model, parts, temperature) {
   const url =
     'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -1022,6 +1052,41 @@ function callGeminiFromAppsScript(apiKey, model, parts, temperature) {
   });
 }
 
+function callGeminiWithFallback(apiKey, primaryModel, parts, temperature) {
+  const models = buildGeminiModelChain(primaryModel);
+  let lastRes = null;
+
+  for (let i = 0; i < models.length; i += 1) {
+    const targetModel = models[i];
+    const maxAttempts = i === 0 ? 2 : 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0) {
+        Utilities.sleep(900);
+      }
+      const res = callGeminiFromAppsScript(apiKey, targetModel, parts, temperature);
+      const code = res.getResponseCode();
+      lastRes = res;
+
+      if (code >= 200 && code < 300) {
+        return res;
+      }
+      if (code === 404) {
+        break;
+      }
+      if (!isRetryableGeminiStatus(code)) {
+        return res;
+      }
+    }
+
+    if (i < models.length - 1) {
+      Utilities.sleep(350);
+    }
+  }
+
+  return lastRes;
+}
+
 function handleAiVisionProxy(payload) {
   const apiKey = String(GEMINI_API_KEY || '').trim();
   if (!apiKey) {
@@ -1034,7 +1099,6 @@ function handleAiVisionProxy(payload) {
 
   const task = String(payload.task || 'analyze').toLowerCase();
   const model = String(GEMINI_MODEL || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
-  const fallbackModel = 'gemini-3.5-flash-lite';
   const parts = [];
   let temperature = 0.2;
 
@@ -1062,14 +1126,25 @@ function handleAiVisionProxy(payload) {
     }
   }
 
-  let res = callGeminiFromAppsScript(apiKey, model, parts, temperature);
-  if (res.getResponseCode() === 404 && model !== fallbackModel) {
-    res = callGeminiFromAppsScript(apiKey, fallbackModel, parts, temperature);
-  }
-
+  const res = callGeminiWithFallback(apiKey, model, parts, temperature);
   const statusCode = res.getResponseCode();
   const textBody = res.getContentText();
   if (statusCode < 200 || statusCode >= 300) {
+    if (statusCode === 503) {
+      return {
+        ok: false,
+        code: 'AI_OVERLOADED',
+        error:
+          'Google AI is temporarily busy right now (HTTP 503). Please wait a few seconds and tap Scan again.',
+      };
+    }
+    if (statusCode === 429) {
+      return {
+        ok: false,
+        code: 'AI_RATE_LIMITED',
+        error: 'AI scan limit reached for the moment (HTTP 429). Please try again in a minute.',
+      };
+    }
     return {
       ok: false,
       error: 'AI service returned HTTP ' + statusCode + '. Please try again in a moment.',

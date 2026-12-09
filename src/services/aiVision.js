@@ -43,7 +43,7 @@ async function callAppsScriptAiProxy({ task, frontPhoto, stampPhoto, dateFormat 
       },
       body: JSON.stringify(payload),
     },
-    25000,
+    35000,
   )
 
   if (!res.ok) {
@@ -141,23 +141,72 @@ function parseJsonLoose(text) {
 }
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite'
+const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']
 
-async function callGeminiModel({ apiKey, model, parts }) {
+function isRetryableGeminiStatus(status) {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504
+}
+
+function buildGeminiModelChain(primaryModel) {
+  const seen = new Set()
+  const chain = []
+  for (const candidate of [primaryModel, ...GEMINI_FALLBACK_MODELS]) {
+    const m = String(candidate || '').trim()
+    if (m && !seen.has(m)) {
+      seen.add(m)
+      chain.push(m)
+    }
+  }
+  return chain
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function callGeminiModel({ apiKey, model, parts, temperature = 0.2, timeoutMs = 18000 }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model,
   )}:generateContent?key=${encodeURIComponent(apiKey)}`
 
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  })
+  return fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          temperature,
+          responseMimeType: 'application/json',
+        },
+      }),
+    },
+    timeoutMs,
+  )
+}
+
+async function callGeminiWithFallback({ apiKey, model, parts, temperature = 0.2, timeoutMs = 18000 }) {
+  const models = buildGeminiModelChain(model || DEFAULT_GEMINI_MODEL)
+  let lastRes = null
+
+  for (let i = 0; i < models.length; i += 1) {
+    const targetModel = models[i]
+    const maxAttempts = i === 0 ? 2 : 1
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0) await sleep(900)
+      const res = await callGeminiModel({ apiKey, model: targetModel, parts, temperature, timeoutMs })
+      lastRes = res
+      if (res.ok) return res
+      if (res.status === 404) break
+      if (!isRetryableGeminiStatus(res.status)) return res
+    }
+
+    if (i < models.length - 1) await sleep(350)
+  }
+
+  return lastRes
 }
 
 async function analyzeWithGemini({ frontPhoto, stampPhoto, settings }) {
@@ -177,13 +226,14 @@ async function analyzeWithGemini({ frontPhoto, stampPhoto, settings }) {
     }
   }
 
-  let res = await callGeminiModel({ apiKey, model, parts })
-
-  if (res.status === 404 && model !== DEFAULT_GEMINI_MODEL) {
-    res = await callGeminiModel({ apiKey, model: DEFAULT_GEMINI_MODEL, parts })
-  }
+  const res = await callGeminiWithFallback({ apiKey, model, parts, temperature: 0.2 })
 
   if (!res.ok) {
+    if (res.status === 503) {
+      throw new Error(
+        'Google AI is temporarily busy right now (HTTP 503). Please wait a few seconds and try again.',
+      )
+    }
     const errText = await res.text()
     throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 180)}`)
   }
@@ -475,29 +525,14 @@ async function callSingleImageVisionJson({ imageSrc, settings, prompt, maxDim = 
     { text: prompt },
     { inline_data: { mime_type: imgPart.mimeType, data: imgPart.base64 } },
   ]
-  const buildReq = (targetModel) =>
-    fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        targetModel,
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      },
-    )
-
-  let res = await buildReq(model)
-  if (res.status === 404 && model !== DEFAULT_GEMINI_MODEL) {
-    res = await buildReq(DEFAULT_GEMINI_MODEL)
-  }
-  if (!res.ok) return null
+  const res = await callGeminiWithFallback({
+    apiKey,
+    model,
+    parts,
+    temperature: 0.1,
+    timeoutMs: 12000,
+  })
+  if (!res?.ok) return null
   const data = await res.json()
   return parseJsonLoose(data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
 }
