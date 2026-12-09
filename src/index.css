@@ -25,6 +25,31 @@
   --stamp-neutral-bg: #efe8d8;
   --stamp-neutral-border: #cfc4ae;
 
+  /* 6-Section Stretched Expiry Banner Palette */
+  --section-tomorrow-bg: #ff7a6b;
+  --section-tomorrow-border: #dc4a3a;
+  --section-tomorrow-ink: #2a0e0a;
+
+  --section-week1-bg: #ffa95c;
+  --section-week1-border: #dd7c26;
+  --section-week1-ink: #2e1704;
+
+  --section-week2-bg: #ffd447;
+  --section-week2-border: #d9a00c;
+  --section-week2-ink: #2b1f04;
+
+  --section-month1-bg: #c9e865;
+  --section-month1-border: #8fb526;
+  --section-month1-ink: #1e2b06;
+
+  --section-month2-bg: #9be8be;
+  --section-month2-border: #4fb57d;
+  --section-month2-ink: #103622;
+
+  --section-month3plus-bg: #9ad5f8;
+  --section-month3plus-border: #4ea0d4;
+  --section-month3plus-ink: #0f2b40;
+
   /* Action CTA */
   --cta-yellow: #ffe033;
   --cta-yellow-hover: #ffd419;

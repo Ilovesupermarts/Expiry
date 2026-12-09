@@ -1,8 +1,8 @@
 import { Check, MapPin, PackageOpen, Utensils } from 'lucide-react'
-import { formatZoneLabel, getStampInfo } from '../utils/dates'
+import { formatZoneLabel, getCardDateMeta } from '../utils/dates'
 
 export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, onToggleOpened }) {
-  const stamp = getStampInfo(item.expiryDate)
+  const dateMeta = getCardDateMeta(item.expiryDate)
   const hasPhoto = Boolean(item.photoUrl || item.stampPhotoUrl)
 
   function handleThumbClick(e) {
@@ -46,25 +46,34 @@ export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, on
           <img src={item.photoUrl} alt={item.name} loading="lazy" />
         ) : (
           <div className="card-photo-fallback" aria-hidden="true">
-            <Utensils size={28} />
+            <Utensils size={24} />
           </div>
         )}
         {item.stampPhotoUrl && <span className="card-photo-dual-tag">2 photos</span>}
       </div>
 
       <div className="card-body">
-        <div className="stamp-row">
-          <span className={`expiry-stamp tier-${stamp.tier}`}>{stamp.label}</span>
-          {item.opened && <span className="opened-dot-tag">Opened</span>}
-        </div>
+        <div className="card-info">
+          <h3 className="card-name">{item.name}</h3>
 
-        <h2 className="card-name">{item.name}</h2>
+          {item.description && <p className="card-note">{item.description}</p>}
 
-        {item.description && <p className="card-note">{item.description}</p>}
-
-        <div className="card-location">
-          <MapPin size={14} strokeWidth={2.4} />
-          <span>{formatZoneLabel(item.zone)}</span>
+          <div className="card-meta-row">
+            <span className="card-location">
+              <MapPin size={12} strokeWidth={2.4} />
+              <span>{formatZoneLabel(item.zone)}</span>
+            </span>
+            {dateMeta.text && (
+              <>
+                <span className="card-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className={`card-expiry-date ${dateMeta.urgent ? 'is-urgent' : ''}`}>
+                  {dateMeta.text}
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="card-quick-actions" onClick={(e) => e.stopPropagation()}>
@@ -73,7 +82,7 @@ export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, on
             className="card-pill-btn eaten"
             onClick={() => onMarkEaten(item)}
           >
-            <Check size={14} strokeWidth={2.5} />
+            <Check size={13} strokeWidth={2.5} />
             <span>Eaten</span>
           </button>
           <button
@@ -81,7 +90,7 @@ export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, on
             className={`card-pill-btn opened ${item.opened ? 'is-opened' : ''}`}
             onClick={() => onToggleOpened(item)}
           >
-            <PackageOpen size={14} strokeWidth={2.2} />
+            <PackageOpen size={13} strokeWidth={2.2} />
             <span>{item.opened ? 'Opened' : 'Open'}</span>
           </button>
         </div>

@@ -266,21 +266,108 @@
   white-space: nowrap;
 }
 
+/* Stretched Expiry Section Banners (6 Color-Coded Time Horizons) */
+.expiry-sections-list {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.expiry-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.expiry-section-banner {
+  margin: 0 -15px;
+  padding: 7px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 2px 0 rgba(43, 33, 24, 0.06);
+}
+
+.expiry-section-title {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  line-height: 1.15;
+  margin: 0;
+}
+
+.expiry-section-count {
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(43, 33, 24, 0.12);
+  white-space: nowrap;
+}
+
+.expiry-section-banner.section-tomorrow {
+  background: var(--section-tomorrow-bg);
+  border-color: var(--section-tomorrow-border);
+  color: var(--section-tomorrow-ink);
+}
+
+.expiry-section-banner.section-week1 {
+  background: var(--section-week1-bg);
+  border-color: var(--section-week1-border);
+  color: var(--section-week1-ink);
+}
+
+.expiry-section-banner.section-week2 {
+  background: var(--section-week2-bg);
+  border-color: var(--section-week2-border);
+  color: var(--section-week2-ink);
+}
+
+.expiry-section-banner.section-month1 {
+  background: var(--section-month1-bg);
+  border-color: var(--section-month1-border);
+  color: var(--section-month1-ink);
+}
+
+.expiry-section-banner.section-month2 {
+  background: var(--section-month2-bg);
+  border-color: var(--section-month2-border);
+  color: var(--section-month2-ink);
+}
+
+.expiry-section-banner.section-month3plus {
+  background: var(--section-month3plus-bg);
+  border-color: var(--section-month3plus-border);
+  color: var(--section-month3plus-ink);
+}
+
 /* Food Recipe Index Card */
 .cards-stack {
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 9px;
 }
 
 .food-card {
   background: var(--card-bg);
   border: 1px solid var(--card-border);
-  border-radius: var(--radius-card);
-  padding: 13px;
+  border-radius: 17px;
+  padding: 8px;
   display: grid;
-  grid-template-columns: 104px 1fr;
-  gap: 13px;
+  grid-template-columns: 98px 1fr;
+  gap: 10px;
+  align-items: stretch;
   box-shadow: var(--shadow-card);
   transition: transform 0.16s ease, box-shadow 0.16s ease;
   cursor: pointer;
@@ -293,30 +380,40 @@
 
 @media (max-width: 360px) {
   .food-card {
-    grid-template-columns: 88px 1fr;
-    gap: 11px;
-    padding: 11px;
+    grid-template-columns: 84px 1fr;
+    gap: 9px;
+    padding: 7px;
   }
 }
 
 .card-photo-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 1 / 1;
-  border-radius: var(--radius-photo);
+  min-height: 98px;
+  height: 100%;
+  border-radius: 12px;
   overflow: hidden;
   background: #f3ede0;
   border: 1px solid #eae2d2;
-  align-self: start;
+}
+
+@media (max-width: 360px) {
+  .card-photo-wrap {
+    min-height: 88px;
+  }
 }
 
 .card-photo-wrap img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
 .card-photo-fallback {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: grid;
@@ -327,25 +424,34 @@
 
 .card-photo-dual-tag {
   position: absolute;
-  bottom: 6px;
-  right: 6px;
+  bottom: 5px;
+  right: 5px;
   background: rgba(43, 33, 24, 0.78);
   color: #ffffff;
-  font-size: 0.65rem;
+  font-size: 0.62rem;
   font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 2px 5px;
+  border-radius: 5px;
   backdrop-filter: blur(2px);
 }
 
 .card-body {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   min-width: 0;
-  gap: 6px;
+  gap: 7px;
+  padding: 1px 2px 1px 0;
 }
 
-/* Tilted Rubber-Stamp Expiry Tag */
+.card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* Tilted Rubber-Stamp Expiry Tag (used in DetailModal & AlertsView) */
 .stamp-row {
   display: flex;
   align-items: center;
@@ -412,32 +518,45 @@
 
 .card-name {
   font-family: var(--font-display);
-  font-size: 1.05rem;
+  font-size: 0.98rem;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1.22;
-}
-
-.card-note {
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 0.89rem;
-  color: var(--ink-soft);
-  line-height: 1.32;
+  line-height: 1.2;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
+.card-note {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+  line-height: 1.26;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
 .card-location {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.82rem;
+  gap: 4px;
+  font-size: 0.77rem;
   font-weight: 600;
   color: var(--ink);
-  margin-top: 1px;
+  flex-shrink: 0;
 }
 
 .card-location svg {
@@ -445,25 +564,45 @@
   flex-shrink: 0;
 }
 
+.card-meta-sep {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.card-expiry-date {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-expiry-date.is-urgent {
+  color: #c2362b;
+  font-weight: 700;
+}
+
 .card-quick-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 6px;
 }
 
 .card-pill-btn {
-  padding: 6px 10px;
-  border-radius: 9px;
+  padding: 5px 8px;
+  border-radius: 8px;
   background: var(--pill-bg);
   border: 1px solid var(--pill-border);
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
 }
 
