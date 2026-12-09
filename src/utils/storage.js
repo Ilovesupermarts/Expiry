@@ -109,18 +109,24 @@ export function createSampleItems() {
   ]
 }
 
-export function loadItems() {
+export function loadItems({ skipSamples = false } = {}) {
   try {
     const raw = localStorage.getItem(ITEMS_KEY)
     if (!raw) {
-      const starter = createSampleItems()
+      const starter = skipSamples ? [] : createSampleItems()
       localStorage.setItem(ITEMS_KEY, JSON.stringify(starter))
       return starter
     }
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    if (skipSamples && parsed.some((item) => item?.isSample)) {
+      const cleaned = parsed.filter((item) => !item?.isSample)
+      localStorage.setItem(ITEMS_KEY, JSON.stringify(cleaned))
+      return cleaned
+    }
+    return parsed
   } catch {
-    return createSampleItems()
+    return skipSamples ? [] : createSampleItems()
   }
 }
 

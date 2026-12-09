@@ -45,7 +45,6 @@ import { resolveTheme } from './utils/themes'
 
 export default function App() {
   const [initialInvite] = useState(() => parseFamilyInviteFromHash(window.location.hash))
-  const [items, setItems] = useState(() => loadItems())
   const [settings, setSettings] = useState(() => {
     const loaded = loadSettings()
     if (!initialInvite) return loaded
@@ -60,6 +59,9 @@ export default function App() {
     saveSettings(merged)
     return merged
   })
+  const [items, setItems] = useState(() =>
+    loadItems({ skipSamples: Boolean(settings.familyMode) }),
+  )
   const [activeTab, setActiveTab] = useState(() => (initialInvite ? 'alerts' : 'shelf')) // 'shelf' | 'saved' | 'alerts' | 'settings'
   const [activeZone, setActiveZone] = useState('all') // 'all' | 'fridge' | 'shelf' | 'freezer'
   const [searchQuery, setSearchQuery] = useState('')
@@ -145,7 +147,8 @@ export default function App() {
   // Hydrate full-res captured photos from IndexedDB on initial load
   useEffect(() => {
     let active = true
-    hydrateItemsWithPhotos(loadItems()).then((hydrated) => {
+    const skipSamples = Boolean(loadSettings().familyMode)
+    hydrateItemsWithPhotos(loadItems({ skipSamples })).then((hydrated) => {
       if (active) setItems(hydrated)
     })
     return () => {
@@ -174,6 +177,12 @@ export default function App() {
         familyMode: true,
         autoRemoveBg: false,
         lastReminderSyncAt: '',
+      })
+      setItems((prev) => {
+        if (!prev.some((item) => item?.isSample)) return prev
+        const cleaned = prev.filter((item) => !item?.isSample)
+        saveItems(cleaned)
+        return cleaned
       })
       setActiveTab('alerts')
       showToast('Welcome to Kitchen Shelf! Enter your email below and tap Save & Test Email.')
