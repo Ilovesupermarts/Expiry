@@ -381,13 +381,20 @@ export default function DetailModal({
 
             <div className="card-location">
               <MapPin size={15} />
-              <span>{formatZoneLabel(item.zone)}</span>
+              <span>{formatZoneLabel(item.zone, item.customLocation)}</span>
               {item.opened && (
                 <span className="opened-dot-tag" style={{ marginLeft: 'auto' }}>
                   Opened
                 </span>
               )}
             </div>
+
+            {item.storageDetails && (
+              <div className="detail-storage-details">
+                <span className="detail-storage-details-label">More Details</span>
+                <p>{item.storageDetails}</p>
+              </div>
+            )}
 
             {item.drivePhotoUrl && (
               <a

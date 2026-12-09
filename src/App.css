@@ -135,6 +135,16 @@
   background: var(--paper-bg);
 }
 
+.folder-tabs-bar.has-other {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+
+.folder-tabs-bar.has-other .folder-tab {
+  font-size: 0.78rem;
+  padding: 9px 4px 10px;
+}
+
 .folder-tab {
   position: relative;
   padding: 9px 6px 10px;
@@ -164,6 +174,10 @@
 
 .folder-tab.tab-freezer {
   background: var(--tab-freezer);
+}
+
+.folder-tab.tab-other {
+  background: var(--tab-other);
 }
 
 .folder-tab.active {
@@ -779,12 +793,33 @@
   font-size: 0.77rem;
   font-weight: 600;
   color: var(--ink);
-  flex-shrink: 0;
+  min-width: 0;
+}
+
+.card-meta-row .card-location {
+  max-width: 65%;
+}
+
+.card-location-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card-location svg {
   color: var(--ink);
   flex-shrink: 0;
+}
+
+.card-storage-details {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 1px;
 }
 
 .card-meta-sep {
@@ -1281,36 +1316,236 @@
   gap: 10px;
 }
 
-.zone-picker {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
+/* Custom Themed Storage Dropdown */
+.zone-dropdown {
+  position: relative;
 }
 
-.zone-chip {
-  padding: 9px 6px;
+.zone-dropdown-trigger {
+  width: 100%;
+  padding: 8px 12px 8px 10px;
   border-radius: 12px;
-  font-size: 0.82rem;
-  font-weight: 700;
-  border: 2px solid transparent;
-  background: #f4eee1;
+  background: #fcfaf4;
+  border: 1.5px solid #e3dac8;
+  font-size: 0.92rem;
+  font-weight: 600;
   color: var(--ink);
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
 }
 
-.zone-chip.fridge.selected {
-  background: var(--tab-fridge);
-  border-color: #4aa3df;
+.zone-dropdown-trigger:hover {
+  border-color: #d3c5aa;
+  background: #fffdf8;
 }
 
-.zone-chip.shelf.selected {
-  background: var(--tab-shelf);
-  border-color: #df8232;
+.zone-dropdown-trigger.is-open,
+.zone-dropdown-trigger:focus-visible {
+  border-color: #d69c1f;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(214, 156, 31, 0.15);
+  outline: none;
 }
 
-.zone-chip.freezer.selected {
-  background: var(--tab-freezer);
-  border-color: #4db886;
+.zone-dropdown-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.zone-dropdown-text {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zone-icon-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.zone-icon-badge.fridge {
+  background: #dff3ff;
+  border-color: #a8dcfb;
+  color: #19618f;
+}
+
+.zone-icon-badge.shelf {
+  background: #ffeedc;
+  border-color: #f7c796;
+  color: #8c480a;
+}
+
+.zone-icon-badge.freezer {
+  background: #e1f9ee;
+  border-color: #a3e4c5;
+  color: #176242;
+}
+
+.zone-icon-badge.other {
+  background: #f1e9fe;
+  border-color: #d2bef7;
+  color: #563a8e;
+}
+
+.zone-dropdown-caret {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease;
+}
+
+.zone-dropdown-caret.is-open {
+  transform: rotate(180deg);
+  color: var(--ink);
+}
+
+.zone-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #fffdf8;
+  border: 1.5px solid #dfd3bc;
+  border-radius: 15px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow:
+    0 14px 32px rgba(43, 33, 24, 0.14),
+    0 3px 8px rgba(43, 33, 24, 0.06);
+  transform-origin: top center;
+  animation: dropdownReveal 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zone-dropdown-menu.open-upward {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform-origin: bottom center;
+  box-shadow:
+    0 -10px 28px rgba(43, 33, 24, 0.14),
+    0 -2px 8px rgba(43, 33, 24, 0.06);
+}
+
+.zone-dropdown-option {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: background 0.13s ease, transform 0.1s ease;
+}
+
+.zone-dropdown-option:hover {
+  background: #f6f0e3;
+}
+
+.zone-dropdown-option:active {
+  transform: scale(0.99);
+}
+
+.zone-dropdown-option.fridge.selected {
+  background: #e9f6ff;
+}
+
+.zone-dropdown-option.shelf.selected {
+  background: #fff3e5;
+}
+
+.zone-dropdown-option.freezer.selected {
+  background: #e9faf2;
+}
+
+.zone-dropdown-option.other.selected {
+  background: #f4eeff;
+}
+
+.zone-option-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.zone-option-label {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.zone-option-hint {
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  line-height: 1.25;
+}
+
+.zone-option-check {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(43, 33, 24, 0.08);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.custom-location-field {
+  animation: dropdownReveal 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.field-optional-tag {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: #f4eee1;
+  border: 1px solid #e6dcc8;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.storage-details-textarea {
+  resize: vertical;
+  min-height: 68px;
+  line-height: 1.45;
+}
+
+.storage-details-textarea::placeholder {
+  color: #9c9080;
+  opacity: 1;
+  transition: opacity 0.12s ease;
+}
+
+.storage-details-textarea:focus::placeholder {
+  color: transparent;
+  opacity: 0;
+}
+
+@keyframes dropdownReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 /* AI Insight Banner */
@@ -1428,6 +1663,32 @@
   font-size: 1.05rem;
   color: var(--ink-soft);
   line-height: 1.42;
+}
+
+.detail-storage-details {
+  background: #faf6ec;
+  border: 1px solid #eae0cc;
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.detail-storage-details-label {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.detail-storage-details p {
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .tip-box {

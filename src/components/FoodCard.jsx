@@ -64,7 +64,9 @@ export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, on
           <div className="card-meta-row">
             <span className="card-location">
               <MapPin size={12} strokeWidth={2.4} />
-              <span>{formatZoneLabel(item.zone)}</span>
+              <span className="card-location-text">
+                {formatZoneLabel(item.zone, item.customLocation)}
+              </span>
             </span>
             {dateMeta.text && (
               <>
@@ -77,6 +79,10 @@ export default function FoodCard({ item, onSelect, onPhotoClick, onMarkEaten, on
               </>
             )}
           </div>
+
+          {item.storageDetails && (
+            <p className="card-storage-details">{item.storageDetails}</p>
+          )}
         </div>
 
         <div className="card-quick-actions" onClick={(e) => e.stopPropagation()}>

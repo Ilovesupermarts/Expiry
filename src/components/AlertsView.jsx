@@ -179,7 +179,7 @@ export default function AlertsView({
                   </span>
                   <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{item.name}</div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                    {formatZoneLabel(item.zone)} · {formatReadableDate(item.expiryDate)}
+                    {formatZoneLabel(item.zone, item.customLocation)} · {formatReadableDate(item.expiryDate)}
                   </div>
                 </div>
                 <a

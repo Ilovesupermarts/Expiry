@@ -502,6 +502,7 @@ export default function App() {
       fridge: activeItems.filter((i) => i.zone === 'fridge').length,
       shelf: activeItems.filter((i) => i.zone === 'shelf').length,
       freezer: activeItems.filter((i) => i.zone === 'freezer').length,
+      other: activeItems.filter((i) => i.zone === 'other').length,
     }),
     [activeItems],
   )
@@ -519,7 +520,9 @@ export default function App() {
       return (
         item.name?.toLowerCase().includes(q) ||
         item.description?.toLowerCase().includes(q) ||
-        item.zone?.toLowerCase().includes(q)
+        item.zone?.toLowerCase().includes(q) ||
+        item.customLocation?.toLowerCase().includes(q) ||
+        item.storageDetails?.toLowerCase().includes(q)
       )
     })
 
