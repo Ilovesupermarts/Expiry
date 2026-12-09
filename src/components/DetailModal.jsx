@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   CalendarPlus,
   Check,
@@ -43,7 +43,7 @@ export default function DetailModal({
   onUpdatePhoto,
   onDelete,
 }) {
-  const [photoTab, setPhotoTab] = useState('front')
+  const [activeSlideIndex, setActiveSlideIndex] = useState(0)
   const [cleaningBg, setCleaningBg] = useState(false)
   const [bgProgress, setBgProgress] = useState('')
   const [bgError, setBgError] = useState('')
@@ -51,12 +51,95 @@ export default function DetailModal({
   const [previousPhoto, setPreviousPhoto] = useState(item.originalPhotoUrl || '')
   const [previousStampPhoto, setPreviousStampPhoto] = useState(item.originalStampPhotoUrl || '')
 
+  const trackRef = useRef(null)
+  const dragRef = useRef(null)
+
+  const slides = useMemo(() => {
+    const list = []
+    if (item.photoUrl) list.push({ key: 'front', label: 'Product', src: item.photoUrl })
+    if (item.stampPhotoUrl) list.push({ key: 'stamp', label: 'Expiry Stamp', src: item.stampPhotoUrl })
+    return list
+  }, [item.photoUrl, item.stampPhotoUrl])
+
   const stamp = getStampInfo(item.expiryDate)
-  const hasBothPhotos = Boolean(item.photoUrl && item.stampPhotoUrl)
-  const showingStamp = Boolean(item.stampPhotoUrl && (photoTab === 'stamp' || !item.photoUrl))
-  const activePhoto = showingStamp ? item.stampPhotoUrl : item.photoUrl
+  const safeSlideIndex = Math.min(activeSlideIndex, Math.max(0, slides.length - 1))
+  const activeSlide = slides[safeSlideIndex] || null
+  const showingStamp = activeSlide?.key === 'stamp'
 
   const suggestedOpenedDate = addDaysFromToday(item.openedDays || 5)
+
+  function goToSlide(idx) {
+    const track = trackRef.current
+    if (!track) return
+    const clamped = Math.max(0, Math.min(slides.length - 1, idx))
+    track.scrollTo({
+      left: clamped * track.clientWidth,
+      behavior: 'smooth',
+    })
+    setActiveSlideIndex(clamped)
+    setBgError('')
+  }
+
+  function handleTrackScroll() {
+    const track = trackRef.current
+    if (!track || !track.clientWidth) return
+    const nextIdx = Math.round(track.scrollLeft / track.clientWidth)
+    if (nextIdx !== activeSlideIndex && nextIdx >= 0 && nextIdx < slides.length) {
+      setActiveSlideIndex(nextIdx)
+      setBgError('')
+    }
+  }
+
+  function handleTrackPointerDown(e) {
+    if (e.pointerType !== 'mouse' || slides.length <= 1) return
+    const track = trackRef.current
+    if (!track) return
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: track.scrollLeft,
+    }
+    track.classList.add('is-dragging')
+    track.setPointerCapture(e.pointerId)
+  }
+
+  function handleTrackPointerMove(e) {
+    const drag = dragRef.current
+    const track = trackRef.current
+    if (!drag || !track || drag.pointerId !== e.pointerId) return
+    track.scrollLeft = drag.startScrollLeft - (e.clientX - drag.startX)
+  }
+
+  function handleTrackPointerUp(e) {
+    const drag = dragRef.current
+    const track = trackRef.current
+    if (!drag || !track || drag.pointerId !== e.pointerId) return
+    const dx = e.clientX - drag.startX
+    dragRef.current = null
+    track.classList.remove('is-dragging')
+    if (track.hasPointerCapture(e.pointerId)) {
+      track.releasePointerCapture(e.pointerId)
+    }
+    const threshold = Math.min(60, track.clientWidth * 0.18)
+    let targetIdx = safeSlideIndex
+    if (dx < -threshold && safeSlideIndex < slides.length - 1) {
+      targetIdx = safeSlideIndex + 1
+    } else if (dx > threshold && safeSlideIndex > 0) {
+      targetIdx = safeSlideIndex - 1
+    }
+    goToSlide(targetIdx)
+  }
+
+  function handleTrackKeyDown(e) {
+    if (slides.length <= 1) return
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      goToSlide(safeSlideIndex + 1)
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      goToSlide(safeSlideIndex - 1)
+    }
+  }
 
   async function handleCleanExistingBg(manualBox = null) {
     if (!item.photoUrl || cleaningBg) return
@@ -153,31 +236,48 @@ export default function DetailModal({
         </div>
 
         <div className="sheet-scroll">
-          {activePhoto && (
-            <div className="detail-photo-stage">
-              <img src={activePhoto} alt={item.name} />
-              {hasBothPhotos && (
-                <div className="photo-toggle-pills">
-                  <button
-                    type="button"
-                    className={photoTab === 'front' ? 'active' : ''}
-                    onClick={() => {
-                      setBgError('')
-                      setPhotoTab('front')
-                    }}
-                  >
-                    Product
-                  </button>
-                  <button
-                    type="button"
-                    className={photoTab === 'stamp' ? 'active' : ''}
-                    onClick={() => {
-                      setBgError('')
-                      setPhotoTab('stamp')
-                    }}
-                  >
-                    Expiry Stamp
-                  </button>
+          {slides.length > 0 && (
+            <div className="detail-photo-carousel">
+              <div
+                className="detail-photo-stage"
+                role={slides.length > 1 ? 'region' : undefined}
+                aria-label={slides.length > 1 ? 'Product and expiry stamp photos' : undefined}
+                tabIndex={slides.length > 1 ? 0 : undefined}
+                onKeyDown={handleTrackKeyDown}
+              >
+                <div
+                  ref={trackRef}
+                  className={`detail-photo-track ${slides.length > 1 ? 'is-swipeable' : ''}`}
+                  onScroll={handleTrackScroll}
+                  onPointerDown={handleTrackPointerDown}
+                  onPointerMove={handleTrackPointerMove}
+                  onPointerUp={handleTrackPointerUp}
+                  onPointerCancel={handleTrackPointerUp}
+                >
+                  {slides.map((slide) => (
+                    <div key={slide.key} className="detail-photo-slide">
+                      <img
+                        src={slide.src}
+                        alt={`${item.name} — ${slide.label}`}
+                        draggable={false}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              {slides.length > 1 && (
+                <div className="detail-photo-dots" role="tablist" aria-label="Swipe between photos">
+                  {slides.map((slide, idx) => (
+                    <button
+                      key={slide.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={idx === safeSlideIndex}
+                      aria-label={slide.label}
+                      className={`detail-photo-dot ${idx === safeSlideIndex ? 'active' : ''}`}
+                      onClick={() => goToSlide(idx)}
+                    />
+                  ))}
                 </div>
               )}
             </div>
@@ -277,11 +377,7 @@ export default function DetailModal({
               </span>
             </div>
 
-            {item.description && (
-              <p className="card-note" style={{ WebkitLineClamp: 'unset' }}>
-                {item.description}
-              </p>
-            )}
+            {item.description && <p className="detail-description">{item.description}</p>}
 
             <div className="card-location">
               <MapPin size={15} />
