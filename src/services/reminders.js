@@ -1,4 +1,30 @@
+import expiryScriptTemplate from '../../apps-script/ExpiryReminder.gs?raw'
 import { formatReadableDate, formatZoneLabel, getDaysRemaining } from '../utils/dates'
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+export function isValidEmail(email) {
+  return EMAIL_RE.test(String(email || '').trim())
+}
+
+export function isValidWebhookUrl(url) {
+  const trimmed = String(url || '').trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+export function isReminderServiceConfigured(settings) {
+  return Boolean(
+    settings &&
+      isValidWebhookUrl(settings.reminderWebhookUrl) &&
+      isValidEmail(settings.reminderEmail),
+  )
+}
 
 export function getUrgentItems(items, defaultLeadDays = 5) {
   return items
@@ -62,46 +88,121 @@ export function buildMailtoDigestUrl(urgentItems, email = '') {
   )}&body=${encodeURIComponent(body)}`
 }
 
-export function buildAppsScriptSnippet({ folderName = 'Expiry Pantry', email = '', leadDays = 5 }) {
-  const safeFolder = String(folderName || 'Expiry Pantry').replace(/'/g, "\\'")
-  const safeEmail = String(email || '').replace(/'/g, "\\'")
-  return `const FOLDER_NAME = '${safeFolder}';
-const INVENTORY_FILE = 'inventory.json';
-const RECIPIENT_EMAIL = '${safeEmail}'; // blank = your Google account email
-const DEFAULT_REMIND_DAYS = ${Number(leadDays) || 5};
+export function stripItemsForReminderSync(items) {
+  return (Array.isArray(items) ? items : []).map((item) => ({
+    id: item.id || '',
+    name: item.name || 'Unnamed Food',
+    description: item.description || '',
+    expiryDate: item.expiryDate || '',
+    zone: item.zone || 'fridge',
+    opened: Boolean(item.opened),
+    remindDaysBefore: item.remindDaysBefore ?? null,
+    status: item.status || 'active',
+  }))
+}
 
-function sendExpiryDigest() {
-  const folders = DriveApp.getFoldersByName(FOLDER_NAME);
-  if (!folders.hasNext()) return;
-  const files = folders.next().getFilesByName(INVENTORY_FILE);
-  if (!files.hasNext()) return;
+export async function syncItemsToReminderService({
+  webhookUrl,
+  secret = '',
+  email,
+  items = [],
+  defaultRemindDays = 5,
+  action = 'sync',
+}) {
+  const cleanUrl = String(webhookUrl || '').trim()
+  const cleanEmail = String(email || '').trim().toLowerCase()
 
-  const data = JSON.parse(files.next().getBlob().getDataAsString('UTF-8'));
-  const items = Array.isArray(data) ? data : data.items || [];
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  if (!isValidWebhookUrl(cleanUrl)) {
+    throw new Error('Paste your Google Apps Script Web App URL under Sender Setup first.')
+  }
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Enter a valid email address first.')
+  }
 
-  const urgent = items
-    .filter(function(i) { return i && i.status === 'active' && i.expiryDate; })
-    .map(function(i) {
-      const p = i.expiryDate.split('-').map(Number);
-      const diff = Math.round((new Date(p[0], p[1]-1, p[2]) - today) / 86400000);
-      return { item: i, diff: diff };
-    })
-    .filter(function(x) { return x.diff <= (x.item.remindDaysBefore || DEFAULT_REMIND_DAYS); })
-    .sort(function(a, b) { return a.diff - b.diff; });
+  // Use text/plain so the browser sends a simple CORS request without an OPTIONS preflight
+  // (Google Apps Script Web Apps do not respond to CORS preflight requests).
+  const res = await fetch(cleanUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action,
+      secret: String(secret || '').trim(),
+      email: cleanEmail,
+      defaultRemindDays: Number(defaultRemindDays) || 5,
+      items: stripItemsForReminderSync(items),
+    }),
+  })
 
-  if (!urgent.length) return;
+  if (!res.ok) {
+    throw new Error(
+      `Reminder service returned HTTP ${res.status}. Make sure the Apps Script Web App is deployed with "Who has access: Anyone".`,
+    )
+  }
 
-  const list = urgent.map(function(x) {
-    const label = x.diff < 0 ? 'EXPIRED' : x.diff === 0 ? 'USE TODAY' : x.diff + ' DAYS LEFT';
-    return '• [' + label + '] ' + x.item.name + ' (' + (x.item.zone || 'Kitchen') + ') — ' + x.item.expiryDate;
-  }).join('\\n');
+  let data
+  try {
+    data = await res.json()
+  } catch {
+    throw new Error(
+      'Could not read response from Apps Script. Make sure "Who has access" is set to "Anyone" and use the .../exec URL.',
+    )
+  }
 
-  MailApp.sendEmail(
-    RECIPIENT_EMAIL || Session.getActiveUser().getEmail(),
-    'Kitchen Shelf: ' + urgent.length + ' food item(s) expiring soon',
-    'Eat these first before they go to waste:\\n\\n' + list
-  );
-}`
+  if (!data?.ok) {
+    throw new Error(data?.error || 'Reminder service could not save your shelf.')
+  }
+
+  return data
+}
+
+export function buildFamilyInviteUrl({ webhookUrl, secret = '' }) {
+  const cleanUrl = String(webhookUrl || '').trim()
+  if (!isValidWebhookUrl(cleanUrl)) return ''
+  const params = new URLSearchParams()
+  params.set('url', cleanUrl)
+  if (secret && secret.trim()) {
+    params.set('pin', secret.trim())
+  }
+  const base = `${window.location.origin}${window.location.pathname}`
+  return `${base}#setup=${params.toString()}`
+}
+
+export function parseFamilyInviteFromHash(hash) {
+  const raw = String(hash || '')
+  if (!raw.startsWith('#setup=')) return null
+  const params = new URLSearchParams(raw.slice('#setup='.length))
+  const url = (params.get('url') || '').trim()
+  if (!isValidWebhookUrl(url)) return null
+  const pin = (params.get('pin') || '').trim()
+  return {
+    reminderWebhookUrl: url,
+    reminderSecret: pin,
+  }
+}
+
+function escapeSingleQuotedJs(val) {
+  return String(val || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+}
+
+export function buildAppsScriptSnippet({
+  folderName = 'Expiry Pantry',
+  email = '',
+  secret = '',
+  leadDays = 5,
+}) {
+  const safeFolder = escapeSingleQuotedJs(folderName || 'Expiry Pantry')
+  const safeEmail = escapeSingleQuotedJs(email || '')
+  const safeSecret = escapeSingleQuotedJs(secret || '')
+  const safeLead = Number(leadDays) || 5
+
+  return expiryScriptTemplate
+    .replace(/const FOLDER_NAME = '.*?';/, `const FOLDER_NAME = '${safeFolder}';`)
+    .replace(/const RECIPIENT_EMAIL = '.*?';/, `const RECIPIENT_EMAIL = '${safeEmail}';`)
+    .replace(/const SYNC_SECRET = '.*?';/, `const SYNC_SECRET = '${safeSecret}';`)
+    .replace(/const DEFAULT_REMIND_DAYS = \d+;/, `const DEFAULT_REMIND_DAYS = ${safeLead};`)
 }

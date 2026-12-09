@@ -1528,6 +1528,57 @@
   color: var(--ink-soft);
 }
 
+.reminder-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.reminder-status-badge.is-active {
+  background: #e3f5ea;
+  color: #1f6b43;
+  border: 1px solid #b8e4ca;
+}
+
+.setup-drawer {
+  margin-top: 4px;
+  border-top: 1px dashed #e6dcc8;
+  padding-top: 10px;
+}
+
+.setup-drawer-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+  text-align: left;
+}
+
+.setup-drawer-toggle svg {
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.setup-drawer-toggle svg.is-open {
+  transform: rotate(180deg);
+}
+
+.setup-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: 10px;
+}
+
 /* Toast Notification */
 .toast-pill {
   position: fixed;

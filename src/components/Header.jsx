@@ -3,11 +3,23 @@ import { Cloud, Mail, RefreshCw, Sun } from 'lucide-react'
 export default function Header({
   urgentCount,
   driveConnected,
+  reminderConnected,
   syncing,
   onSyncClick,
   onAlertsClick,
   onTitleClick,
 }) {
+  const anyConnected = Boolean(driveConnected || reminderConnected)
+  const pillLabel = syncing
+    ? 'Syncing…'
+    : driveConnected && reminderConnected
+      ? 'Drive + Email'
+      : driveConnected
+        ? 'Drive Synced'
+        : reminderConnected
+          ? 'Email Alerts On'
+          : 'Local Mode'
+
   return (
     <header className="top-header">
       <button
@@ -15,8 +27,8 @@ export default function Header({
         type="button"
         className="header-icon-btn header-sun"
         onClick={onSyncClick}
-        aria-label={driveConnected ? 'Sync with Google Drive' : 'Google Drive sync status'}
-        title={driveConnected ? 'Sync with Google Drive' : 'Set up Google Drive sync'}
+        aria-label={anyConnected ? 'Sync pantry now' : 'Sync status'}
+        title={anyConnected ? 'Sync pantry now' : 'Set up Drive or email reminders'}
       >
         {syncing ? <RefreshCw size={22} className="spin" /> : <Sun size={24} strokeWidth={2.2} />}
       </button>
@@ -28,12 +40,12 @@ export default function Header({
         <button
           id="header-drive-pill"
           type="button"
-          className={`header-drive-pill ${driveConnected ? 'connected' : ''}`}
+          className={`header-drive-pill ${anyConnected ? 'connected' : ''}`}
           onClick={onSyncClick}
         >
           <span className="drive-dot" />
           <Cloud size={11} />
-          <span>{syncing ? 'Syncing Drive…' : driveConnected ? 'Drive Synced' : 'Local Mode'}</span>
+          <span>{pillLabel}</span>
         </button>
       </div>
 

@@ -1,19 +1,64 @@
 import { useState } from 'react'
-import { Bell, CalendarPlus, Check, Copy, Mail } from 'lucide-react'
+import {
+  Bell,
+  CalendarPlus,
+  Check,
+  ChevronDown,
+  Copy,
+  Mail,
+  PauseCircle,
+  RefreshCw,
+  Send,
+  Share2,
+} from 'lucide-react'
 import {
   buildAppsScriptSnippet,
+  buildFamilyInviteUrl,
   buildMailtoDigestUrl,
+  isValidEmail,
+  isValidWebhookUrl,
   requestNotificationAccess,
   triggerBrowserAlert,
 } from '../services/reminders'
 import { buildGoogleCalendarUrl, formatReadableDate, formatZoneLabel, getStampInfo } from '../utils/dates'
 
-export default function AlertsView({ urgentItems, settings, onUpdateSettings, onToast }) {
-  const [copied, setCopied] = useState(false)
+function formatSyncTime(iso) {
+  if (!iso) return ''
+  try {
+    const dt = new Date(iso)
+    if (Number.isNaN(dt.getTime())) return ''
+    return dt.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
+export default function AlertsView({
+  urgentItems,
+  settings,
+  reminderSyncing,
+  onUpdateSettings,
+  onSyncReminders,
+  onToast,
+}) {
+  const [copiedScript, setCopiedScript] = useState(false)
+  const [copiedInvite, setCopiedInvite] = useState(false)
+  const [setupOpen, setSetupOpen] = useState(() => !isValidWebhookUrl(settings.reminderWebhookUrl))
+
+  const hasWebhook = isValidWebhookUrl(settings.reminderWebhookUrl)
+  const hasEmail = isValidEmail(settings.reminderEmail)
+  const canSync = hasWebhook && hasEmail
+  const lastSyncLabel = formatSyncTime(settings.lastReminderSyncAt)
 
   const scriptCode = buildAppsScriptSnippet({
     folderName: settings.driveFolderName || 'Expiry Pantry',
     email: settings.reminderEmail || '',
+    secret: settings.reminderSecret || '',
     leadDays: settings.defaultRemindDays || 5,
   })
 
@@ -35,11 +80,30 @@ export default function AlertsView({ urgentItems, settings, onUpdateSettings, on
   async function handleCopyScript() {
     try {
       await navigator.clipboard.writeText(scriptCode)
-      setCopied(true)
+      setCopiedScript(true)
       onToast('Google Apps Script copied to clipboard!')
-      setTimeout(() => setCopied(false), 2400)
+      setTimeout(() => setCopiedScript(false), 2400)
     } catch {
       onToast('Could not copy automatically — select the script box to copy.')
+    }
+  }
+
+  async function handleCopyFamilyInvite() {
+    const url = buildFamilyInviteUrl({
+      webhookUrl: settings.reminderWebhookUrl,
+      secret: settings.reminderSecret,
+    })
+    if (!url) {
+      onToast('Paste your Web App URL under One-Time Sender Setup first.')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopiedInvite(true)
+      onToast('Family setup link copied! Send it to your wife so she only has to enter her email.')
+      setTimeout(() => setCopiedInvite(false), 2800)
+    } catch {
+      onToast('Could not copy link automatically.')
     }
   }
 
@@ -116,6 +180,184 @@ export default function AlertsView({ urgentItems, settings, onUpdateSettings, on
         )}
       </div>
 
+      {/* Multi-User Automated Daily Email (Hosted Apps Script Web App) */}
+      <div className="form-section-card">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
+            Automated Daily Email
+          </strong>
+          {canSync && (
+            <span className="reminder-status-badge is-active">
+              {reminderSyncing ? 'Syncing…' : lastSyncLabel ? 'Active' : 'Ready'}
+            </span>
+          )}
+        </div>
+
+        <p style={{ fontSize: '0.83rem', color: 'var(--ink-soft)' }}>
+          Enter your own email to receive morning reminders for <strong>only the food on this phone</strong>, sent automatically from your shared sender Gmail (e.g. <code>expiryfood@gmail.com</code>).
+        </p>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="alert-email-input">
+            Your Email Address
+          </label>
+          <input
+            id="alert-email-input"
+            className="field-input"
+            type="email"
+            placeholder="you@example.com"
+            value={settings.reminderEmail}
+            onChange={(e) =>
+              onUpdateSettings({
+                ...settings,
+                reminderEmail: e.target.value,
+                lastReminderSyncAt: '',
+              })
+            }
+          />
+        </div>
+
+        {lastSyncLabel && canSync && (
+          <p style={{ fontSize: '0.77rem', color: '#2a7b4f', fontWeight: 600 }}>
+            Last synced for {settings.reminderEmail.trim()} on {lastSyncLabel}. Changes on your shelf auto-sync automatically.
+          </p>
+        )}
+
+        {!hasWebhook && (
+          <p style={{ fontSize: '0.78rem', color: '#9c5b10' }}>
+            Complete the one-time sender setup below (or open a Family Setup Link) to turn on daily emails.
+          </p>
+        )}
+
+        <div className="field-row-2">
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={!canSync || reminderSyncing}
+            onClick={() => onSyncReminders('test')}
+          >
+            <Send size={15} />
+            <span>{reminderSyncing ? 'Sending…' : 'Save & Test Email'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!canSync || reminderSyncing}
+            onClick={() => onSyncReminders('sync')}
+          >
+            <RefreshCw size={15} className={reminderSyncing ? 'spin' : ''} />
+            <span>Sync List</span>
+          </button>
+        </div>
+
+        <div className="field-row-2">
+          {hasWebhook && (
+            <button type="button" className="btn-ai-scan" onClick={handleCopyFamilyInvite}>
+              {copiedInvite ? <Check size={15} /> : <Share2 size={15} />}
+              <span>{copiedInvite ? 'Link Copied!' : 'Family Setup Link'}</span>
+            </button>
+          )}
+          {canSync && lastSyncLabel && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={reminderSyncing}
+              onClick={() => onSyncReminders('unsubscribe')}
+            >
+              <PauseCircle size={15} />
+              <span>Pause Emails</span>
+            </button>
+          )}
+        </div>
+
+        {/* Collapsible One-Time Sender Setup */}
+        <div className="setup-drawer">
+          <button
+            type="button"
+            className="setup-drawer-toggle"
+            aria-expanded={setupOpen}
+            onClick={() => setSetupOpen((open) => !open)}
+          >
+            <span>One-Time Sender Setup (e.g. expiryfood@gmail.com)</span>
+            <ChevronDown size={16} className={setupOpen ? 'is-open' : ''} />
+          </button>
+
+          {setupOpen && (
+            <div className="setup-drawer-body">
+              <div className="field-group">
+                <label className="field-label" htmlFor="reminder-webhook-input">
+                  Apps Script Web App URL (ends in /exec)
+                </label>
+                <input
+                  id="reminder-webhook-input"
+                  className="field-input"
+                  type="url"
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  value={settings.reminderWebhookUrl}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      reminderWebhookUrl: e.target.value,
+                      lastReminderSyncAt: '',
+                    })
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="reminder-secret-input">
+                  Family Passcode (recommended — matches SYNC_SECRET in script)
+                </label>
+                <input
+                  id="reminder-secret-input"
+                  className="field-input"
+                  type="text"
+                  placeholder="e.g. kitchen2026"
+                  value={settings.reminderSecret}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      reminderSecret: e.target.value,
+                    })
+                  }
+                />
+              </div>
+
+              <pre className="code-snippet-box">{scriptCode}</pre>
+
+              <button type="button" className="btn-primary" onClick={handleCopyScript}>
+                {copiedScript ? <Check size={16} /> : <Copy size={16} />}
+                <span>{copiedScript ? 'Copied Apps Script!' : 'Copy Google Apps Script'}</span>
+              </button>
+
+              <ol className="steps-list">
+                <li>
+                  Sign into <strong>script.google.com</strong> with your sender Gmail (e.g.{' '}
+                  <code>expiryfood@gmail.com</code>) → <strong>New Project</strong> → paste &amp; save.
+                </li>
+                <li>
+                  Click <strong>Deploy → New deployment → Web app</strong>: set <em>Execute as</em> to{' '}
+                  <strong>Me</strong> and <em>Who has access</em> to <strong>Anyone</strong>, then authorize
+                  Drive + Mail.
+                </li>
+                <li>
+                  Paste the generated <strong>Web app URL</strong> (<code>.../exec</code>) into the field above.
+                </li>
+                <li>
+                  Open <strong>Triggers</strong> (clock icon) → <strong>Add Trigger</strong> →{' '}
+                  <code>sendExpiryDigest</code> → <strong>Time-driven → Day timer (8am–9am)</strong>.
+                </li>
+                <li>
+                  Tap <strong>Family Setup Link</strong> above and send it to your wife — she opens it, enters
+                  her own email, and taps <strong>Save &amp; Test Email</strong>.
+                </li>
+              </ol>
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* In-App / Browser Notifications */}
       <div className="form-section-card">
         <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
@@ -132,9 +374,13 @@ export default function AlertsView({ urgentItems, settings, onUpdateSettings, on
           <select
             className="field-select"
             value={settings.defaultRemindDays}
-            onChange={(e) =>
-              onUpdateSettings({ ...settings, defaultRemindDays: Number(e.target.value) })
-            }
+            onChange={(e) => {
+              const nextSettings = { ...settings, defaultRemindDays: Number(e.target.value) }
+              onUpdateSettings(nextSettings)
+              if (hasWebhook && hasEmail) {
+                onSyncReminders('sync', nextSettings, true)
+              }
+            }}
             aria-label="Default reminder lead time"
           >
             <option value={2}>2 days before</option>
@@ -143,44 +389,6 @@ export default function AlertsView({ urgentItems, settings, onUpdateSettings, on
             <option value={7}>7 days before</option>
           </select>
         </div>
-      </div>
-
-      {/* Free Automated Daily Email via Google Apps Script */}
-      <div className="form-section-card">
-        <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
-          Automated Daily Email (Free, No Server)
-        </strong>
-        <p style={{ fontSize: '0.83rem', color: 'var(--ink-soft)' }}>
-          Because GitHub Pages has no background server, paste this free script into{' '}
-          <strong>script.google.com</strong> to check your synced Google Drive folder every morning at 8 AM and email you automatically.
-        </p>
-
-        <div className="field-group">
-          <label className="field-label" htmlFor="alert-email-input">
-            Recipient Email (optional — blank sends to your Google email)
-          </label>
-          <input
-            id="alert-email-input"
-            className="field-input"
-            type="email"
-            placeholder="you@gmail.com"
-            value={settings.reminderEmail}
-            onChange={(e) => onUpdateSettings({ ...settings, reminderEmail: e.target.value })}
-          />
-        </div>
-
-        <pre className="code-snippet-box">{scriptCode}</pre>
-
-        <button type="button" className="btn-primary" onClick={handleCopyScript}>
-          {copied ? <Check size={16} /> : <Copy size={16} />}
-          <span>{copied ? 'Copied Apps Script!' : 'Copy Google Apps Script'}</span>
-        </button>
-
-        <ol className="steps-list">
-          <li>Open <strong>script.google.com</strong> → New Project → paste &amp; save.</li>
-          <li>Click <strong>Run</strong> once to authorize Google Drive &amp; Gmail.</li>
-          <li>Open <strong>Triggers</strong> (clock icon) → Add Trigger → Day timer (8am–9am).</li>
-        </ol>
       </div>
     </section>
   )

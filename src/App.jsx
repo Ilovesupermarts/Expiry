@@ -19,7 +19,12 @@ import {
   pullInventoryFromDrive,
   syncInventoryToDrive,
 } from './services/googleDrive'
-import { getUrgentItems } from './services/reminders'
+import {
+  getUrgentItems,
+  isReminderServiceConfigured,
+  parseFamilyInviteFromHash,
+  syncItemsToReminderService,
+} from './services/reminders'
 import {
   addDaysFromToday,
   formatReadableDate,
@@ -38,9 +43,21 @@ import {
 } from './utils/storage'
 
 export default function App() {
+  const [initialInvite] = useState(() => parseFamilyInviteFromHash(window.location.hash))
   const [items, setItems] = useState(() => loadItems())
-  const [settings, setSettings] = useState(() => loadSettings())
-  const [activeTab, setActiveTab] = useState('shelf') // 'shelf' | 'saved' | 'alerts' | 'settings'
+  const [settings, setSettings] = useState(() => {
+    const loaded = loadSettings()
+    if (!initialInvite) return loaded
+    const merged = {
+      ...loaded,
+      reminderWebhookUrl: initialInvite.reminderWebhookUrl,
+      reminderSecret: initialInvite.reminderSecret,
+      lastReminderSyncAt: '',
+    }
+    saveSettings(merged)
+    return merged
+  })
+  const [activeTab, setActiveTab] = useState(() => (initialInvite ? 'alerts' : 'shelf')) // 'shelf' | 'saved' | 'alerts' | 'settings'
   const [activeZone, setActiveZone] = useState('all') // 'all' | 'fridge' | 'shelf' | 'freezer'
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('expiry') // 'expiry' | 'recent'
@@ -58,13 +75,26 @@ export default function App() {
 
   const [driveConnected, setDriveConnected] = useState(false)
   const [syncing, setSyncing] = useState(false)
-  const [toast, setToast] = useState('')
+  const [reminderSyncing, setReminderSyncing] = useState(false)
+  const [toast, setToast] = useState(() =>
+    initialInvite
+      ? 'Family reminder service connected! Enter your email below and tap Save & Test Email.'
+      : '',
+  )
   const toastTimerRef = useRef(null)
 
   function showToast(msg) {
     setToast(msg)
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = setTimeout(() => setToast(''), 3000)
+    toastTimerRef.current = setTimeout(() => setToast(''), 3400)
+  }
+
+  function patchSettings(patch) {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch }
+      saveSettings(next)
+      return next
+    })
   }
 
   // Hydrate full-res captured photos from IndexedDB on initial load
@@ -77,6 +107,16 @@ export default function App() {
       active = false
     }
   }, [])
+
+  // Clear #setup=... hash from the address bar after importing Family Setup Link
+  useEffect(() => {
+    if (!initialInvite) return
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+    toastTimerRef.current = setTimeout(() => setToast(''), 4500)
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [initialInvite])
 
   // Persist items & settings
   function commitItems(nextItems) {
@@ -100,6 +140,63 @@ export default function App() {
     } finally {
       setSyncing(false)
     }
+  }
+
+  async function autoSyncReminders(nextItems, overrideSettings = null) {
+    const cfg = overrideSettings || settings
+    if (!isReminderServiceConfigured(cfg)) return
+    try {
+      const res = await syncItemsToReminderService({
+        webhookUrl: cfg.reminderWebhookUrl,
+        secret: cfg.reminderSecret,
+        email: cfg.reminderEmail,
+        items: nextItems,
+        defaultRemindDays: cfg.defaultRemindDays,
+        action: 'sync',
+      })
+      patchSettings({ lastReminderSyncAt: res.updatedAt || new Date().toISOString() })
+    } catch {
+      // Non-fatal background sync; user can tap Sync List or Save & Test Email in Alerts
+    }
+  }
+
+  async function handleSyncReminders(action = 'sync', overrideSettings = null, silent = false) {
+    const cfg = overrideSettings || settings
+    setReminderSyncing(true)
+    try {
+      const res = await syncItemsToReminderService({
+        webhookUrl: cfg.reminderWebhookUrl,
+        secret: cfg.reminderSecret,
+        email: cfg.reminderEmail,
+        items,
+        defaultRemindDays: cfg.defaultRemindDays,
+        action,
+      })
+      if (action === 'unsubscribe') {
+        patchSettings({ lastReminderSyncAt: '' })
+        if (!silent) showToast(`Paused daily email reminders for ${cfg.reminderEmail.trim()}.`)
+      } else {
+        patchSettings({ lastReminderSyncAt: res.updatedAt || new Date().toISOString() })
+        if (!silent) {
+          showToast(
+            action === 'test'
+              ? `Test email sent to ${cfg.reminderEmail.trim()}! Check your inbox.`
+              : 'Synced your shelf to daily email reminders!',
+          )
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        showToast(err.message || 'Could not reach the reminder service')
+      }
+    } finally {
+      setReminderSyncing(false)
+    }
+  }
+
+  function autoSyncAll(nextItems) {
+    autoSyncDrive(nextItems)
+    autoSyncReminders(nextItems)
   }
 
   async function handleSaveFood(food) {
@@ -136,7 +233,7 @@ export default function App() {
     setScanOpen(false)
     setEditingItem(null)
     showToast(exists ? `Updated ${nextFood.name}` : `Saved ${nextFood.name} to your shelf!`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   function handleMarkEaten(item) {
@@ -146,7 +243,7 @@ export default function App() {
     commitItems(nextItems)
     if (openedPromptItem?.id === item.id) setOpenedPromptItem(null)
     showToast(`Nice! Marked "${item.name}" as eaten.`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   function handleMarkDiscarded(item) {
@@ -155,7 +252,7 @@ export default function App() {
     )
     commitItems(nextItems)
     showToast(`Moved "${item.name}" to history.`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   function handleToggleOpened(item) {
@@ -179,7 +276,7 @@ export default function App() {
       setOpenedPromptItem(null)
       showToast(nowOpened ? `Marked "${item.name}" as opened` : `Marked "${item.name}" as unopened`)
     }
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   function handleShortenExpiry(item, newDate) {
@@ -187,14 +284,14 @@ export default function App() {
     commitItems(nextItems)
     setOpenedPromptItem(null)
     showToast(`Updated "${item.name}" expiry to ${formatReadableDate(newDate)}`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   function handleRestoreItem(item) {
     const nextItems = items.map((i) => (i.id === item.id ? { ...i, status: 'active' } : i))
     commitItems(nextItems)
     showToast(`Restored "${item.name}" to your shelf`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   async function handleUpdateItemPhoto(item, newPhotoUrl, originalPhotoUrl, target = 'front') {
@@ -280,7 +377,7 @@ export default function App() {
     const nextItems = items.filter((i) => i.id !== item.id)
     commitItems(nextItems)
     showToast(`Deleted "${item.name}"`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   async function handleConnectDrive() {
@@ -301,20 +398,32 @@ export default function App() {
   }
 
   async function handleSyncNow() {
-    if (!isDriveConnected()) {
-      setActiveTab('settings')
-      showToast('Connect Google Drive in Settings to sync photos & list')
+    const hasDrive = isDriveConnected()
+    const hasReminders = isReminderServiceConfigured(settings)
+
+    if (!hasDrive && !hasReminders) {
+      setActiveTab('alerts')
+      showToast('Set up daily email reminders in Alerts or Google Drive in Settings')
       return
     }
-    setSyncing(true)
-    try {
-      const synced = await syncInventoryToDrive(items, settings.driveFolderName)
-      commitItems(synced)
-      showToast('Synced photos & shelf to Google Drive!')
-    } catch (err) {
-      showToast(err.message || 'Google Drive sync failed')
-    } finally {
-      setSyncing(false)
+
+    if (hasDrive) {
+      setSyncing(true)
+      try {
+        const synced = await syncInventoryToDrive(items, settings.driveFolderName)
+        commitItems(synced)
+        if (!hasReminders) {
+          showToast('Synced photos & shelf to Google Drive!')
+        }
+      } catch (err) {
+        showToast(err.message || 'Google Drive sync failed')
+      } finally {
+        setSyncing(false)
+      }
+    }
+
+    if (hasReminders) {
+      await handleSyncReminders('sync')
     }
   }
 
@@ -328,6 +437,7 @@ export default function App() {
         const hydrated = await hydrateItemsWithPhotos(remoteItems)
         commitItems(hydrated)
         showToast(`Loaded ${hydrated.length} items from Google Drive!`)
+        autoSyncReminders(hydrated)
       }
     } catch (err) {
       showToast(err.message || 'Could not pull backup from Drive')
@@ -368,6 +478,7 @@ export default function App() {
       const hydrated = await hydrateItemsWithPhotos(list)
       commitItems(hydrated)
       showToast(`Imported ${hydrated.length} items!`)
+      autoSyncAll(hydrated)
     } catch {
       showToast('Could not import that JSON file.')
     }
@@ -377,6 +488,7 @@ export default function App() {
     const next = items.filter((i) => !i.isSample)
     commitItems(next)
     showToast('Cleared sample cards — ready for your own groceries!')
+    autoSyncAll(next)
   }
 
   const activeItems = useMemo(() => items.filter((i) => i.status === 'active'), [items])
@@ -437,7 +549,8 @@ export default function App() {
         <Header
           urgentCount={urgentItems.length}
           driveConnected={driveConnected}
-          syncing={syncing}
+          reminderConnected={isReminderServiceConfigured(settings)}
+          syncing={syncing || reminderSyncing}
           onSyncClick={handleSyncNow}
           onAlertsClick={() => setActiveTab('alerts')}
           onTitleClick={() => setActiveTab('shelf')}
@@ -617,7 +730,9 @@ export default function App() {
             <AlertsView
               urgentItems={urgentItems}
               settings={settings}
+              reminderSyncing={reminderSyncing}
               onUpdateSettings={handleUpdateSettings}
+              onSyncReminders={handleSyncReminders}
               onToast={showToast}
             />
           )}
@@ -635,12 +750,15 @@ export default function App() {
               onExportJson={handleExportJson}
               onImportJson={handleImportJson}
               onResetSamples={() => {
-                commitItems(createSampleItems())
+                const samples = createSampleItems()
+                commitItems(samples)
                 showToast('Reloaded sample kitchen cards!')
+                autoSyncAll(samples)
               }}
               onClearAll={() => {
                 commitItems([])
                 showToast('Cleared all items from your shelf.')
+                autoSyncAll([])
               }}
             />
           )}
