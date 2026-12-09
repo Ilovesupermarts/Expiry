@@ -56,6 +56,36 @@ export function getStampInfo(expiryDateStr) {
   }
 }
 
+export const EXPIRY_SECTIONS = [
+  { id: 'tomorrow', label: 'Tomorrow', maxDays: 1 },
+  { id: 'week1', label: '1 Week', maxDays: 7 },
+  { id: 'week2', label: '2 Weeks', maxDays: 14 },
+  { id: 'month1', label: '1 Month', maxDays: 30 },
+  { id: 'month2', label: '2 Months', maxDays: 90 },
+  { id: 'month3plus', label: 'More than 3 Months', maxDays: Infinity },
+]
+
+export function getExpirySectionId(expiryDateStr) {
+  const days = getDaysRemaining(expiryDateStr)
+  if (days === null) return 'month3plus'
+  for (const section of EXPIRY_SECTIONS) {
+    if (days <= section.maxDays) return section.id
+  }
+  return 'month3plus'
+}
+
+export function groupItemsByExpirySection(items) {
+  const buckets = new Map(EXPIRY_SECTIONS.map((s) => [s.id, []]))
+  for (const item of items) {
+    const sectionId = getExpirySectionId(item.expiryDate)
+    buckets.get(sectionId).push(item)
+  }
+  return EXPIRY_SECTIONS.map((section) => ({
+    ...section,
+    items: buckets.get(section.id),
+  })).filter((section) => section.items.length > 0)
+}
+
 export function formatReadableDate(expiryDateStr) {
   if (!expiryDateStr) return 'No date set'
   const parts = expiryDateStr.split('-').map(Number)
@@ -66,6 +96,31 @@ export function formatReadableDate(expiryDateStr) {
     day: 'numeric',
     year: 'numeric',
   })
+}
+
+export function getCardDateMeta(expiryDateStr) {
+  if (!expiryDateStr) return { text: '', urgent: false }
+  const parts = expiryDateStr.split('-').map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return { text: expiryDateStr, urgent: false }
+  const days = getDaysRemaining(expiryDateStr)
+  const exp = new Date(parts[0], parts[1] - 1, parts[2])
+  const sameYear = exp.getFullYear() === new Date().getFullYear()
+  const shortDate = exp.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  })
+
+  if (days !== null && days < 0) {
+    return { text: `Expired · ${shortDate}`, urgent: true }
+  }
+  if (days === 0) {
+    return { text: 'Today', urgent: true }
+  }
+  if (days === 1) {
+    return { text: 'Tomorrow', urgent: true }
+  }
+  return { text: shortDate, urgent: false }
 }
 
 export function compressImageFile(file, maxDim = 960, quality = 0.82) {

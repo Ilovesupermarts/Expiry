@@ -19,7 +19,12 @@ import {
   syncInventoryToDrive,
 } from './services/googleDrive'
 import { getUrgentItems } from './services/reminders'
-import { addDaysFromToday, formatReadableDate, getDaysRemaining } from './utils/dates'
+import {
+  addDaysFromToday,
+  formatReadableDate,
+  getDaysRemaining,
+  groupItemsByExpirySection,
+} from './utils/dates'
 import {
   createSampleItems,
   deleteLocalPhoto,
@@ -408,6 +413,8 @@ export default function App() {
     })
   }, [activeItems, activeZone, searchQuery, sortBy])
 
+  const groupedSections = useMemo(() => groupItemsByExpirySection(visibleItems), [visibleItems])
+
   const selectedItem = useMemo(
     () => items.find((i) => i.id === selectedItemId) || null,
     [items, selectedItemId],
@@ -522,16 +529,38 @@ export default function App() {
                   </p>
                 </div>
               ) : (
-                <div className="cards-stack">
-                  {visibleItems.map((item) => (
-                    <FoodCard
-                      key={item.id}
-                      item={item}
-                      onSelect={(card) => setSelectedItemId(card.id)}
-                      onPhotoClick={(card) => setLightboxItemId(card.id)}
-                      onMarkEaten={handleMarkEaten}
-                      onToggleOpened={handleToggleOpened}
-                    />
+                <div className="expiry-sections-list">
+                  {groupedSections.map((section) => (
+                    <section
+                      key={section.id}
+                      className="expiry-section"
+                      aria-labelledby={`expiry-section-heading-${section.id}`}
+                    >
+                      <div className={`expiry-section-banner section-${section.id}`}>
+                        <h2
+                          id={`expiry-section-heading-${section.id}`}
+                          className="expiry-section-title"
+                        >
+                          {section.label}
+                        </h2>
+                        <span className="expiry-section-count">
+                          {section.items.length} {section.items.length === 1 ? 'item' : 'items'}
+                        </span>
+                      </div>
+
+                      <div className="cards-stack">
+                        {section.items.map((item) => (
+                          <FoodCard
+                            key={item.id}
+                            item={item}
+                            onSelect={(card) => setSelectedItemId(card.id)}
+                            onPhotoClick={(card) => setLightboxItemId(card.id)}
+                            onMarkEaten={handleMarkEaten}
+                            onToggleOpened={handleToggleOpened}
+                          />
+                        ))}
+                      </div>
+                    </section>
                   ))}
                 </div>
               )}
