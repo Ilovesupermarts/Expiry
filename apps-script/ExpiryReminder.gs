@@ -14,8 +14,9 @@
  * 3. Click "Deploy" -> "New deployment" -> Type: "Web app":
  *      - Execute as: Me (your sender Gmail)
  *      - Who has access: Anyone
- *    Authorize Drive + Mail when prompted, and copy the Web app URL (.../exec).
- *    (If updating an existing deployment: Deploy -> Manage deployments -> Edit -> New version.)
+ *    Authorize Drive, Mail, and external requests when prompted, and copy the Web app URL (.../exec).
+ *    (If updating an existing deployment: select "doGet" -> click "Run" once to approve any new
+ *     permissions such as AI scanning, then Deploy -> Manage deployments -> Edit -> New version.)
  * 4. Open "Triggers" (clock icon on the left) -> "Add Trigger":
  *      - Function: sendExpiryDigest
  *      - Event source: Time-driven
@@ -193,9 +194,18 @@ function doPost(e) {
       updatedAt: saved.updatedAt,
     });
   } catch (err) {
+    const message = err && err.message ? String(err.message) : 'Unexpected Apps Script error.';
+    if (/UrlFetchApp\.fetch|script\.external_request/i.test(message)) {
+      return jsonResponse({
+        ok: false,
+        code: 'MISSING_EXTERNAL_REQUEST_SCOPE',
+        error:
+          'Apps Script needs external request permission for AI scanning. In script.google.com, select doGet -> Run to approve permissions, then deploy a new version.',
+      });
+    }
     return jsonResponse({
       ok: false,
-      error: err && err.message ? err.message : 'Unexpected Apps Script error.',
+      error: message,
     });
   }
 }

@@ -397,7 +397,10 @@ export default function AlertsView({
                   <li>
                     Click <strong>Deploy → New deployment → Web app</strong>: set <em>Execute as</em> to{' '}
                     <strong>Me</strong> and <em>Who has access</em> to <strong>Anyone</strong>, then authorize
-                    Drive + Mail. <em>(Updating an existing script? Use Deploy → Manage deployments → Edit → New version so your URL stays the same.)</em>
+                    Drive, Mail, and external requests.{' '}
+                    <em>
+                      (Updating an existing script? Select <code>doGet</code> → click <strong>Run</strong> once to approve new permissions like AI scanning, then use Deploy → Manage deployments → Edit → New version so your URL stays the same.)
+                    </em>
                   </li>
                   <li>
                     Paste the generated <strong>Web app URL</strong> (<code>.../exec</code>) into the field above.

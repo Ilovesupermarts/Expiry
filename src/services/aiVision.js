@@ -66,6 +66,16 @@ async function callAppsScriptAiProxy({ task, frontPhoto, stampPhoto, dateFormat 
           : 'To enable AI scanning for family members, paste the updated script from Alerts → One-Time Sender Setup into Google Apps Script and redeploy a new version.',
       )
     }
+    if (
+      data?.code === 'MISSING_EXTERNAL_REQUEST_SCOPE' ||
+      /UrlFetchApp\.fetch|script\.external_request/i.test(rawErr)
+    ) {
+      throw new Error(
+        settings?.familyMode
+          ? 'AI label reader needs one-time approval in the family script — ask your family organizer to run doGet once in script.google.com and allow permissions, or fill in the details below.'
+          : 'Your Google Apps Script needs permission to connect to Gemini (external requests). Open script.google.com, select doGet → Run to approve the new permission, then deploy a new version.',
+      )
+    }
     throw new Error(rawErr || 'AI scan failed. You can fill in manually.')
   }
 
