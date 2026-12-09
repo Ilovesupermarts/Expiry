@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Crop, Wand2, X } from 'lucide-react'
+import { Crop, X } from 'lucide-react'
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v))
@@ -9,7 +9,6 @@ export default function PackagingCropModal({
   imageSrc,
   mode = 'packaging',
   onCancel,
-  onExtract,
   onCropOnly,
 }) {
   const isStamp = mode === 'stamp'
@@ -76,11 +75,11 @@ export default function PackagingCropModal({
       <div className="crop-overlay-panel" onClick={(e) => e.stopPropagation()}>
         <div className="crop-overlay-header">
           <div>
-            <h3>{isStamp ? 'Frame Expiry Date' : 'Frame Product Packaging'}</h3>
+            <h3>{isStamp ? 'Frame Expiry Date' : 'Crop Product Photo'}</h3>
             <p>
               {isStamp
                 ? 'Drag corners tightly around just the printed date'
-                : 'Drag corners around the product to leave out hands & clutter'}
+                : 'Drag corners around the product to crop out the background'}
             </p>
           </div>
           <button type="button" className="sheet-close-btn" onClick={onCancel} aria-label="Close">
@@ -98,7 +97,7 @@ export default function PackagingCropModal({
           >
             <img
               src={imageSrc}
-              alt={isStamp ? 'Frame expiry date stamp' : 'Frame product packaging'}
+              alt={isStamp ? 'Frame expiry date stamp' : 'Crop product photo'}
               draggable={false}
             />
 
@@ -149,36 +148,15 @@ export default function PackagingCropModal({
           </div>
         </div>
 
-        <div className={`crop-overlay-actions ${isStamp ? 'single-action' : ''}`}>
-          {isStamp ? (
-            <button
-              type="button"
-              className="btn-ai-scan"
-              onClick={() => onCropOnly(box)}
-            >
-              <Crop size={16} />
-              <span>Crop to Date</span>
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => onCropOnly(box)}
-              >
-                <Crop size={15} />
-                <span>Crop Only</span>
-              </button>
-              <button
-                type="button"
-                className="btn-ai-scan"
-                onClick={() => onExtract(box)}
-              >
-                <Wand2 size={16} />
-                <span>Extract Packaging</span>
-              </button>
-            </>
-          )}
+        <div className="crop-overlay-actions single-action">
+          <button
+            type="button"
+            className="btn-ai-scan"
+            onClick={() => onCropOnly(box)}
+          >
+            <Crop size={16} />
+            <span>{isStamp ? 'Crop to Date' : 'Crop Photo'}</span>
+          </button>
         </div>
       </div>
     </div>

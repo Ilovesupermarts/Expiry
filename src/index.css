@@ -3,9 +3,19 @@
   --paper-desk: #f1eadb;
   --card-bg: #ffffff;
   --card-border: #ece4d3;
+  --dot-color: rgba(148, 128, 102, 0.2);
+  --nav-bg: #fffdf8;
+  --nav-active-bg: #f5efe1;
+  --surface-soft: #fffdf8;
+  --surface-muted: #f5efe1;
+  --input-bg: #fcfaf4;
+  --input-border: #e3dac8;
+  --folder-border: #e6dcc8;
   --ink: #2b2118;
   --ink-soft: #5c4f41;
   --ink-muted: #8a7c6b;
+  --sun-color: #f4a62a;
+  --focus-ring: #d6a22c;
 
   /* Bright Kitchen Recipe Box Folder Palette */
   --tab-all: #ffe156;
@@ -54,6 +64,10 @@
   /* Action CTA */
   --cta-yellow: #ffe033;
   --cta-yellow-hover: #ffd419;
+  --cta-border: #f0c816;
+  --cta-shadow: rgba(184, 138, 0, 0.34);
+  --primary-bg: #2b2118;
+  --primary-ink: #fffef9;
   --pill-bg: #f6f1e6;
   --pill-border: #dfd5c2;
 
@@ -69,6 +83,176 @@
   --shadow-sheet: 0 -10px 34px rgba(43, 33, 24, 0.16);
   --radius-card: 20px;
   --radius-photo: 14px;
+}
+
+/* Matcha Sage — Fresh herb garden stationery */
+:root[data-theme='matcha'] {
+  --paper-bg: #f1f6ef;
+  --paper-desk: #e3ede0;
+  --card-bg: #ffffff;
+  --card-border: #d7e5d2;
+  --dot-color: rgba(88, 126, 94, 0.2);
+  --nav-bg: #f8fbf7;
+  --nav-active-bg: #e3f0df;
+  --surface-soft: #f9fcf8;
+  --surface-muted: #e6f1e2;
+  --input-bg: #f5faf3;
+  --input-border: #cfe0ca;
+  --folder-border: #cedec9;
+  --ink: #1e3024;
+  --ink-soft: #455c4c;
+  --ink-muted: #6c8473;
+  --sun-color: #5ca454;
+  --focus-ring: #529c5a;
+  --cta-yellow: #b4e696;
+  --cta-yellow-hover: #a1dc7e;
+  --cta-border: #7ec760;
+  --cta-shadow: rgba(84, 150, 74, 0.3);
+  --primary-bg: #233c2b;
+  --primary-ink: #f7fcf6;
+  --pill-bg: #ebf4e8;
+  --pill-border: #c8dcc2;
+  --tab-all: #c4ea9c;
+  --tab-fridge: #9ad8f0;
+  --tab-shelf: #f8cb8a;
+  --tab-freezer: #8fe0c2;
+  --tab-other: #d5c9f4;
+}
+
+/* Berry Rose — Warm blush bakery paper */
+:root[data-theme='berry'] {
+  --paper-bg: #fcf2f5;
+  --paper-desk: #f3e2e8;
+  --card-bg: #ffffff;
+  --card-border: #efd7df;
+  --dot-color: rgba(168, 104, 126, 0.18);
+  --nav-bg: #fffafc;
+  --nav-active-bg: #fae5ec;
+  --surface-soft: #fffafc;
+  --surface-muted: #f8e6ec;
+  --input-bg: #fef7f9;
+  --input-border: #e9cdd7;
+  --folder-border: #e8ccd6;
+  --ink: #381d27;
+  --ink-soft: #664250;
+  --ink-muted: #936b7a;
+  --sun-color: #e46c8e;
+  --focus-ring: #dd6c8d;
+  --cta-yellow: #ffacc2;
+  --cta-yellow-hover: #ff96b2;
+  --cta-border: #eb7c9c;
+  --cta-shadow: rgba(214, 96, 134, 0.3);
+  --primary-bg: #452130;
+  --primary-ink: #fff9fb;
+  --pill-bg: #f9eaf0;
+  --pill-border: #e5c6d1;
+  --tab-all: #ffb8cb;
+  --tab-fridge: #a5d5f7;
+  --tab-shelf: #ffc499;
+  --tab-freezer: #a5e6cf;
+  --tab-other: #ddc5f7;
+}
+
+/* Blueberry Sky — Crisp morning linen */
+:root[data-theme='sky'] {
+  --paper-bg: #f0f6fc;
+  --paper-desk: #e1ecf8;
+  --card-bg: #ffffff;
+  --card-border: #d5e3f2;
+  --dot-color: rgba(84, 122, 168, 0.18);
+  --nav-bg: #f8fbff;
+  --nav-active-bg: #e2eefb;
+  --surface-soft: #f8fbff;
+  --surface-muted: #e5effa;
+  --input-bg: #f5f9fe;
+  --input-border: #cadbef;
+  --folder-border: #c9dbee;
+  --ink: #19293e;
+  --ink-soft: #415670;
+  --ink-muted: #6c819c;
+  --sun-color: #4b96e0;
+  --focus-ring: #478ed6;
+  --cta-yellow: #9ad0ff;
+  --cta-yellow-hover: #80c2fc;
+  --cta-border: #62aef2;
+  --cta-shadow: rgba(64, 138, 214, 0.3);
+  --primary-bg: #1e334e;
+  --primary-ink: #f7fbff;
+  --pill-bg: #e9f2fb;
+  --pill-border: #c6d9ee;
+  --tab-all: #9fd3ff;
+  --tab-fridge: #8ee4db;
+  --tab-shelf: #ffc894;
+  --tab-freezer: #a6e8c8;
+  --tab-other: #d1c6fa;
+}
+
+/* Peach Sorbet — Sunny citrus kitchen */
+:root[data-theme='peach'] {
+  --paper-bg: #fdf3ea;
+  --paper-desk: #f5e4d4;
+  --card-bg: #ffffff;
+  --card-border: #f0dcc9;
+  --dot-color: rgba(176, 120, 74, 0.19);
+  --nav-bg: #fffaf5;
+  --nav-active-bg: #fae8d6;
+  --surface-soft: #fffaf5;
+  --surface-muted: #f8e8d9;
+  --input-bg: #fef8f2;
+  --input-border: #ead2bc;
+  --folder-border: #e8cfb8;
+  --ink: #362115;
+  --ink-soft: #664939;
+  --ink-muted: #947462;
+  --sun-color: #ee8933;
+  --focus-ring: #e48a34;
+  --cta-yellow: #ffbe78;
+  --cta-yellow-hover: #ffae59;
+  --cta-border: #eb943c;
+  --cta-shadow: rgba(224, 130, 44, 0.32);
+  --primary-bg: #402618;
+  --primary-ink: #fffaf5;
+  --pill-bg: #f9ecdf;
+  --pill-border: #e6cbb2;
+  --tab-all: #ffc685;
+  --tab-fridge: #95d3f7;
+  --tab-shelf: #ffe07d;
+  --tab-freezer: #9fe6c6;
+  --tab-other: #dbc5f6;
+}
+
+/* Lavender Mist — Cozy lilac tea room */
+:root[data-theme='lavender'] {
+  --paper-bg: #f5f2fc;
+  --paper-desk: #e9e3f7;
+  --card-bg: #ffffff;
+  --card-border: #e0d8f0;
+  --dot-color: rgba(124, 102, 168, 0.19);
+  --nav-bg: #faf8ff;
+  --nav-active-bg: #eae3fa;
+  --surface-soft: #faf8ff;
+  --surface-muted: #ece6fa;
+  --input-bg: #f8f6fe;
+  --input-border: #d7cde9;
+  --folder-border: #d6cbe9;
+  --ink: #281e3a;
+  --ink-soft: #52456b;
+  --ink-muted: #7d6f96;
+  --sun-color: #8f70e0;
+  --focus-ring: #8868da;
+  --cta-yellow: #cbb6ff;
+  --cta-yellow-hover: #baa0fc;
+  --cta-border: #9f84eb;
+  --cta-shadow: rgba(132, 100, 214, 0.3);
+  --primary-bg: #31234a;
+  --primary-ink: #fbf9ff;
+  --pill-bg: #efeaf9;
+  --pill-border: #d3c7ea;
+  --tab-all: #d1bfff;
+  --tab-fridge: #9ad4f8;
+  --tab-shelf: #ffc496;
+  --tab-freezer: #9ee6c7;
+  --tab-other: #f7b8d4;
 }
 
 *,

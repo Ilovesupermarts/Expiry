@@ -1,9 +1,25 @@
 import { useRef } from 'react'
-import { Cloud, CloudOff, Download, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
+import {
+  Calendar,
+  Check,
+  Cloud,
+  CloudOff,
+  Download,
+  Eye,
+  Palette,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { isValidWebhookUrl } from '../services/reminders'
+import { DEFAULT_THEME_ID, THEMES } from '../utils/themes'
 
 export default function SettingsView({
   settings,
   onUpdateSettings,
+  onEnterFamilyMode,
   driveConnected,
   syncing,
   onConnectDrive,
@@ -16,6 +32,113 @@ export default function SettingsView({
   onClearAll,
 }) {
   const importRef = useRef(null)
+  const isFamilyMode = Boolean(settings.familyMode)
+  const activeTheme = settings.theme || DEFAULT_THEME_ID
+  const familyServiceReady = isValidWebhookUrl(settings.reminderWebhookUrl)
+
+  const themePickerCard = (
+    <div className="form-section-card">
+      <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+        <Palette size={17} color="var(--sun-color)" />
+        <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
+          Page Color Theme
+        </strong>
+      </div>
+
+      <p style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>
+        Pick your favorite stationery palette for your Kitchen Shelf.
+      </p>
+
+      <div className="theme-grid" role="radiogroup" aria-label="Page color theme">
+        {THEMES.map((theme) => {
+          const isSelected = activeTheme === theme.id
+          return (
+            <button
+              key={theme.id}
+              type="button"
+              role="radio"
+              aria-checked={isSelected}
+              className={`theme-swatch-card ${isSelected ? 'is-selected' : ''}`}
+              onClick={() => onUpdateSettings({ ...settings, theme: theme.id })}
+            >
+              <div
+                className="theme-swatch-preview"
+                style={{ background: theme.swatches[0], borderColor: theme.swatches[1] }}
+              >
+                <div className="theme-swatch-dots">
+                  <span style={{ background: theme.swatches[1] }} />
+                  <span style={{ background: theme.swatches[2] }} />
+                  <span style={{ background: theme.swatches[3] }} />
+                </div>
+                {isSelected && (
+                  <span className="theme-check-badge" aria-hidden="true">
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                )}
+              </div>
+              <span className="theme-swatch-name">{theme.name}</span>
+              <span className="theme-swatch-tagline">{theme.tagline}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+
+  if (isFamilyMode) {
+    return (
+      <section style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+        <div>
+          <h2 className="section-heading">Preferences</h2>
+          <p className="section-sub">
+            Personalize your Kitchen Shelf colors and date format.
+          </p>
+        </div>
+
+        {themePickerCard}
+
+        <div className="form-section-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+            <Calendar size={17} color="var(--sun-color)" />
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
+              Date Stamp Style
+            </strong>
+          </div>
+
+          <p style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>
+            Choose how numeric expiry dates on packages should be read (for example, whether{' '}
+            <strong>05/06/26</strong> means 5 June or May 6).
+          </p>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="family-date-format-select">
+              Package Date Order
+            </label>
+            <select
+              id="family-date-format-select"
+              className="field-select"
+              value={settings.dateFormat}
+              onChange={(e) => onUpdateSettings({ ...settings, dateFormat: e.target.value })}
+            >
+              <option value="auto">Auto detect</option>
+              <option value="DMY">DD/MM/YY (Day first)</option>
+              <option value="MDY">MM/DD/YY (Month first)</option>
+            </select>
+          </div>
+        </div>
+
+        {familyServiceReady && (
+          <div className="family-status-card">
+            <ShieldCheck size={18} color="#288255" style={{ flexShrink: 0 }} />
+            <div>
+              <strong>Family Pantry Connected</strong>
+              <span>AI label reading and daily morning email reminders are ready to use.</span>
+            </div>
+          </div>
+        )}
+      </section>
+    )
+  }
 
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
@@ -25,6 +148,8 @@ export default function SettingsView({
           Keys are saved privately on your phone only — never uploaded to GitHub.
         </p>
       </div>
+
+      {themePickerCard}
 
       {/* AI Vision Settings */}
       <div className="form-section-card">
@@ -98,6 +223,9 @@ export default function SettingsView({
                 <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
               </select>
             </div>
+            <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+              When you copy the Google Apps Script in <strong>Alerts</strong>, your Gemini key is included privately inside your script so invited family members can scan expiry labels without seeing or entering any key.
+            </p>
           </>
         ) : (
           <div className="field-group">
@@ -114,18 +242,33 @@ export default function SettingsView({
             />
           </div>
         )}
-        <label className="toggle-row" htmlFor="auto-remove-bg-toggle">
-          <div>
-            <strong>Auto-extract product packaging</strong>
-            <span>Isolates packaging onto a clean studio card (AI-guided + on-device cutout)</span>
-          </div>
-          <input
-            id="auto-remove-bg-toggle"
-            type="checkbox"
-            checked={Boolean(settings.autoRemoveBg)}
-            onChange={(e) => onUpdateSettings({ ...settings, autoRemoveBg: e.target.checked })}
-          />
-        </label>
+      </div>
+
+      {/* Family Mode Preview & Protection */}
+      <div className="form-section-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+          <Eye size={17} color="#288255" />
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
+            Family View
+          </strong>
+        </div>
+
+        <p style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>
+          Links sent via <strong>Alerts → Share Family Invite</strong> open in clean Family Mode automatically — hiding API keys, Drive setup, and Apps Script tools. Tap the{' '}
+          <strong>Kitchen Shelf</strong> title 5 times anytime to unlock Owner Mode
+          {settings.reminderSecret ? ' with your Family Passcode.' : '.'}
+        </p>
+
+        {!settings.reminderSecret && (
+          <p style={{ fontSize: '0.77rem', color: '#9c5b10' }}>
+            Tip: Set a Family Passcode in <strong>Alerts → One-Time Sender Setup</strong> so unlocking Owner Mode is protected by your passcode.
+          </p>
+        )}
+
+        <button type="button" className="btn-secondary" onClick={onEnterFamilyMode}>
+          <Eye size={15} />
+          <span>Preview Family Mode</span>
+        </button>
       </div>
 
       {/* Google Drive Photo Hosting */}

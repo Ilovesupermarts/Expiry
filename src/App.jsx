@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpDown, ChevronDown, Search, Sparkles, X } from 'lucide-react'
+import { ArrowUpDown, ChevronDown, Lock, Search, Sparkles, X } from 'lucide-react'
 import './App.css'
 import AlertsView from './components/AlertsView'
 import BottomNav from './components/BottomNav'
@@ -41,6 +41,7 @@ import {
   saveItems,
   saveSettings,
 } from './utils/storage'
+import { resolveTheme } from './utils/themes'
 
 export default function App() {
   const [initialInvite] = useState(() => parseFamilyInviteFromHash(window.location.hash))
@@ -52,6 +53,8 @@ export default function App() {
       ...loaded,
       reminderWebhookUrl: initialInvite.reminderWebhookUrl,
       reminderSecret: initialInvite.reminderSecret,
+      familyMode: true,
+      autoRemoveBg: false,
       lastReminderSyncAt: '',
     }
     saveSettings(merged)
@@ -72,13 +75,16 @@ export default function App() {
   const [selectedItemId, setSelectedItemId] = useState(null)
   const [lightboxItemId, setLightboxItemId] = useState(null)
   const [openedPromptItem, setOpenedPromptItem] = useState(null)
+  const [ownerUnlockOpen, setOwnerUnlockOpen] = useState(false)
+  const [ownerPasscodeInput, setOwnerPasscodeInput] = useState('')
+  const [ownerUnlockError, setOwnerUnlockError] = useState('')
 
   const [driveConnected, setDriveConnected] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [reminderSyncing, setReminderSyncing] = useState(false)
   const [toast, setToast] = useState(() =>
     initialInvite
-      ? 'Family reminder service connected! Enter your email below and tap Save & Test Email.'
+      ? 'Welcome to Kitchen Shelf! Enter your email below and tap Save & Test Email.'
       : '',
   )
   const toastTimerRef = useRef(null)
@@ -96,6 +102,45 @@ export default function App() {
       return next
     })
   }
+
+  function handleEnterFamilyMode() {
+    patchSettings({ familyMode: true })
+    showToast('Switched to Family Mode — tap Kitchen Shelf 5× anytime to unlock.')
+  }
+
+  function handleSecretAdminTap() {
+    if (settings.familyMode) {
+      setOwnerPasscodeInput('')
+      setOwnerUnlockError('')
+      setOwnerUnlockOpen(true)
+    } else {
+      handleEnterFamilyMode()
+    }
+  }
+
+  function handleOwnerUnlockSubmit(e) {
+    e.preventDefault()
+    const expected = String(settings.reminderSecret || '').trim()
+    if (expected && ownerPasscodeInput.trim() !== expected) {
+      setOwnerUnlockError('Incorrect passcode. Please try again.')
+      return
+    }
+    patchSettings({ familyMode: false })
+    setOwnerUnlockOpen(false)
+    setOwnerPasscodeInput('')
+    setOwnerUnlockError('')
+    showToast('Owner settings unlocked!')
+  }
+
+  // Apply chosen stationery color theme to document & mobile browser chrome
+  useEffect(() => {
+    const resolved = resolveTheme(settings.theme)
+    document.documentElement.dataset.theme = resolved.id
+    const metaTheme = document.querySelector('meta[name="theme-color"]')
+    if (metaTheme) {
+      metaTheme.setAttribute('content', resolved.themeColor)
+    }
+  }, [settings.theme])
 
   // Hydrate full-res captured photos from IndexedDB on initial load
   useEffect(() => {
@@ -117,6 +162,26 @@ export default function App() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
   }, [initialInvite])
+
+  // Also handle tapping a Family Invite link when the app is already open in a tab
+  useEffect(() => {
+    function handleHashInvite() {
+      const invite = parseFamilyInviteFromHash(window.location.hash)
+      if (!invite) return
+      patchSettings({
+        reminderWebhookUrl: invite.reminderWebhookUrl,
+        reminderSecret: invite.reminderSecret,
+        familyMode: true,
+        autoRemoveBg: false,
+        lastReminderSyncAt: '',
+      })
+      setActiveTab('alerts')
+      showToast('Welcome to Kitchen Shelf! Enter your email below and tap Save & Test Email.')
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+    }
+    window.addEventListener('hashchange', handleHashInvite)
+    return () => window.removeEventListener('hashchange', handleHashInvite)
+  }, [])
 
   // Persist items & settings
   function commitItems(nextItems) {
@@ -405,7 +470,11 @@ export default function App() {
 
     if (!hasDrive && !hasReminders) {
       setActiveTab('alerts')
-      showToast('Set up daily email reminders in Alerts or Google Drive in Settings')
+      showToast(
+        settings.familyMode
+          ? 'Enter your email in Alerts to turn on daily morning reminders.'
+          : 'Set up daily email reminders in Alerts or Google Drive in Settings',
+      )
       return
     }
 
@@ -559,6 +628,7 @@ export default function App() {
           onSyncClick={handleSyncNow}
           onAlertsClick={() => setActiveTab('alerts')}
           onTitleClick={() => setActiveTab('shelf')}
+          onSecretAdminTap={handleSecretAdminTap}
         />
 
         {activeTab === 'shelf' && (
@@ -746,6 +816,7 @@ export default function App() {
             <SettingsView
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
+              onEnterFamilyMode={handleEnterFamilyMode}
               driveConnected={driveConnected}
               syncing={syncing}
               onConnectDrive={handleConnectDrive}
@@ -811,6 +882,74 @@ export default function App() {
 
         {lightboxItem && (
           <PhotoLightbox item={lightboxItem} onClose={() => setLightboxItemId(null)} />
+        )}
+
+        {ownerUnlockOpen && (
+          <div
+            className="owner-unlock-backdrop"
+            onClick={() => setOwnerUnlockOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="owner-unlock-title"
+          >
+            <form
+              className="owner-unlock-card"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleOwnerUnlockSubmit}
+            >
+              <div className="owner-unlock-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Lock size={17} color="var(--sun-color)" />
+                  <h3 id="owner-unlock-title">Owner Settings</h3>
+                </div>
+                <button
+                  type="button"
+                  className="sheet-close-btn"
+                  onClick={() => setOwnerUnlockOpen(false)}
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {String(settings.reminderSecret || '').trim() ? (
+                <>
+                  <p className="owner-unlock-copy">
+                    Enter your Family Passcode to unlock full Owner settings and sender setup.
+                  </p>
+                  <input
+                    type="password"
+                    className="field-input"
+                    placeholder="Family passcode"
+                    autoFocus
+                    value={ownerPasscodeInput}
+                    onChange={(e) => {
+                      setOwnerPasscodeInput(e.target.value)
+                      setOwnerUnlockError('')
+                    }}
+                  />
+                  {ownerUnlockError && <p className="owner-unlock-error">{ownerUnlockError}</p>}
+                </>
+              ) : (
+                <p className="owner-unlock-copy">
+                  Switch out of Family Mode to view full Owner settings and sender setup?
+                </p>
+              )}
+
+              <div className="field-row-2">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setOwnerUnlockOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary">
+                  Unlock
+                </button>
+              </div>
+            </form>
+          </div>
         )}
 
         {toast && (

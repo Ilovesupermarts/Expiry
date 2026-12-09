@@ -1,4 +1,76 @@
 import { addDaysFromToday, toDateString } from '../utils/dates'
+import { isValidWebhookUrl } from './reminders'
+
+export function hasLocalAiKey(settings) {
+  if (!settings) return false
+  const provider = settings.aiProvider || 'gemini'
+  return provider === 'openai'
+    ? Boolean(settings.openaiApiKey?.trim())
+    : Boolean(settings.geminiApiKey?.trim())
+}
+
+export function hasAiAccess(settings) {
+  return Boolean(hasLocalAiKey(settings) || isValidWebhookUrl(settings?.reminderWebhookUrl))
+}
+
+async function callAppsScriptAiProxy({ task, frontPhoto, stampPhoto, dateFormat = 'auto', settings }) {
+  const webhookUrl = String(settings?.reminderWebhookUrl || '').trim()
+  if (!isValidWebhookUrl(webhookUrl)) {
+    throw new Error('Family AI service is not connected.')
+  }
+
+  const payload = {
+    action: 'ai_vision',
+    secret: String(settings?.reminderSecret || '').trim(),
+    task,
+    dateFormat,
+  }
+
+  if (frontPhoto) {
+    payload.frontPhoto = await ensureJpegDataUrl(frontPhoto, 960)
+  }
+  if (stampPhoto) {
+    payload.stampPhoto = await ensureJpegDataUrl(stampPhoto, 960)
+  }
+
+  const res = await fetchWithTimeout(
+    webhookUrl,
+    {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify(payload),
+    },
+    25000,
+  )
+
+  if (!res.ok) {
+    throw new Error('Could not reach the family AI scanner right now. Please try again.')
+  }
+
+  let data
+  try {
+    data = await res.json()
+  } catch {
+    throw new Error('Could not read response from the family AI scanner.')
+  }
+
+  if (!data?.ok) {
+    const rawErr = String(data?.error || '')
+    if (data?.code === 'AI_NOT_CONFIGURED' || /valid email address/i.test(rawErr)) {
+      throw new Error(
+        settings?.familyMode
+          ? 'AI label reader is not turned on yet — ask your family organizer to update the reminder script, or fill in the details below.'
+          : 'To enable AI scanning for family members, paste the updated script from Alerts → One-Time Sender Setup into Google Apps Script and redeploy a new version.',
+      )
+    }
+    throw new Error(rawErr || 'AI scan failed. You can fill in manually.')
+  }
+
+  return data.result || {}
+}
 
 function splitDataUrl(dataUrl) {
   const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl || '')
@@ -151,18 +223,18 @@ async function analyzeWithOpenAI({ frontPhoto, stampPhoto, settings }) {
 
 export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
   const provider = settings.aiProvider || 'gemini'
-  const hasKey =
-    provider === 'openai'
-      ? Boolean(settings.openaiApiKey?.trim())
-      : Boolean(settings.geminiApiKey?.trim())
+  const localKey = hasLocalAiKey(settings)
+  const canProxy = isValidWebhookUrl(settings?.reminderWebhookUrl)
 
-  if (!hasKey) {
+  if (!localKey && !canProxy) {
     // Demo mode simulation so users can test the full scan UI before adding an API key
     await new Promise((r) => setTimeout(r, 900))
     return {
       isDemo: true,
       name: 'Fresh Grocery Item',
-      description: 'Demo AI scan — add your free Gemini API key in Settings for real photo reading',
+      description: settings?.familyMode
+        ? 'Demo AI scan — enter your item details below'
+        : 'Demo AI scan — add your free Gemini API key in Settings for real photo reading',
       expiryDate: addDaysFromToday(4),
       rawDateText: 'DEMO STAMP',
       dateType: 'Best Before',
@@ -173,10 +245,21 @@ export async function analyzeFoodPhotos({ frontPhoto, stampPhoto, settings }) {
     }
   }
 
-  const result =
-    provider === 'openai'
-      ? await analyzeWithOpenAI({ frontPhoto, stampPhoto, settings })
-      : await analyzeWithGemini({ frontPhoto, stampPhoto, settings })
+  let result
+  if (localKey) {
+    result =
+      provider === 'openai'
+        ? await analyzeWithOpenAI({ frontPhoto, stampPhoto, settings })
+        : await analyzeWithGemini({ frontPhoto, stampPhoto, settings })
+  } else {
+    result = await callAppsScriptAiProxy({
+      task: 'analyze',
+      frontPhoto,
+      stampPhoto,
+      dateFormat: settings.dateFormat || 'auto',
+      settings,
+    })
+  }
 
   return {
     isDemo: false,
@@ -464,12 +547,26 @@ export async function locateExpiryStamp({ imageSrc, settings }) {
     return packagingCache.get(cacheKey)
   }
 
-  const parsed = await callSingleImageVisionJson({
-    imageSrc,
-    settings,
-    prompt: buildExpiryStampPrompt(),
-    maxDim: 960,
-  })
+  let parsed = null
+  if (hasLocalAiKey(settings)) {
+    parsed = await callSingleImageVisionJson({
+      imageSrc,
+      settings,
+      prompt: buildExpiryStampPrompt(),
+      maxDim: 960,
+    })
+  } else if (isValidWebhookUrl(settings?.reminderWebhookUrl)) {
+    try {
+      parsed = await callAppsScriptAiProxy({
+        task: 'locate_stamp',
+        stampPhoto: imageSrc,
+        settings,
+      })
+    } catch {
+      parsed = null
+    }
+  }
+
   if (!parsed || parsed.found === false) return null
   const dateBox = sanitizeStampDateBox(parsed.dateBox)
   if (!dateBox) return null

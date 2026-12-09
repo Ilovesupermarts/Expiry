@@ -363,6 +363,7 @@ export function parseFamilyInviteFromHash(hash) {
     return {
       reminderWebhookUrl: `https://script.google.com/macros/s/${scriptId}/exec`,
       reminderSecret: pin,
+      familyMode: true,
     }
   }
 
@@ -374,6 +375,7 @@ export function parseFamilyInviteFromHash(hash) {
   return {
     reminderWebhookUrl: url,
     reminderSecret: pin,
+    familyMode: true,
   }
 }
 
@@ -387,12 +389,16 @@ export function buildAppsScriptSnippet({
   folderName = 'Expiry Pantry',
   email = '',
   secret = '',
+  geminiApiKey = '',
+  geminiModel = 'gemini-3.5-flash-lite',
   leadDays = 5,
   summaryMode = 'full',
 }) {
   const safeFolder = escapeSingleQuotedJs(folderName || 'Expiry Pantry')
   const safeEmail = escapeSingleQuotedJs(email || '')
   const safeSecret = escapeSingleQuotedJs(secret || '')
+  const safeGeminiKey = escapeSingleQuotedJs(geminiApiKey || '')
+  const safeGeminiModel = escapeSingleQuotedJs(geminiModel || 'gemini-3.5-flash-lite')
   const safeLead = Number(leadDays) || 5
   const safeMode = summaryMode === 'urgent' ? 'urgent' : 'full'
 
@@ -400,6 +406,8 @@ export function buildAppsScriptSnippet({
     .replace(/const FOLDER_NAME = '.*?';/, `const FOLDER_NAME = '${safeFolder}';`)
     .replace(/const RECIPIENT_EMAIL = '.*?';/, `const RECIPIENT_EMAIL = '${safeEmail}';`)
     .replace(/const SYNC_SECRET = '.*?';/, `const SYNC_SECRET = '${safeSecret}';`)
+    .replace(/const GEMINI_API_KEY = '.*?';/, `const GEMINI_API_KEY = '${safeGeminiKey}';`)
+    .replace(/const GEMINI_MODEL = '.*?';/, `const GEMINI_MODEL = '${safeGeminiModel}';`)
     .replace(/const DEFAULT_REMIND_DAYS = \d+;/, `const DEFAULT_REMIND_DAYS = ${safeLead};`)
     .replace(/const DEFAULT_SUMMARY_MODE = '.*?';/, `const DEFAULT_SUMMARY_MODE = '${safeMode}';`)
 }

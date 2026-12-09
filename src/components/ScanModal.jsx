@@ -13,14 +13,12 @@ import {
   ScanText,
   Snowflake,
   Sparkles,
-  Wand2,
   X,
 } from 'lucide-react'
-import { analyzeFoodPhotos } from '../services/aiVision'
+import { analyzeFoodPhotos, hasAiAccess } from '../services/aiVision'
 import {
   cropPhotoToStudioCard,
   extractExpiryStampPhoto,
-  removePhotoBackground,
 } from '../services/backgroundRemoval'
 import { addDaysFromToday, compressImageFile } from '../utils/dates'
 import PackagingCropModal from './PackagingCropModal'
@@ -170,43 +168,14 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
     }
   }
 
-  const hasAiKey =
-    settings.aiProvider === 'openai'
-      ? Boolean(settings.openaiApiKey?.trim())
-      : Boolean(settings.geminiApiKey?.trim())
-
-  async function handleRemoveBg(sourcePhoto = frontPhoto, manualBox = null) {
-    if (!sourcePhoto || removingBg) return
-    setCropTarget(null)
-    setRemovingBg(true)
-    setBgProgress('Preparing extraction…')
-    setAiStatus(null)
-    try {
-      const backup = originalFrontPhoto || sourcePhoto
-      const cleaned = await removePhotoBackground(backup, {
-        settings,
-        manualBox,
-        onProgress: (msg) => setBgProgress(msg),
-      })
-      setOriginalFrontPhoto(backup)
-      setFrontPhoto(cleaned)
-    } catch (err) {
-      setAiStatus({
-        type: 'error',
-        text: err.message || 'Could not extract packaging on this device. Keeping original photo.',
-      })
-    } finally {
-      setRemovingBg(false)
-      setBgProgress('')
-    }
-  }
+  const hasAiKey = hasAiAccess(settings)
 
   async function handleCropOnly(manualBox) {
     const backup = originalFrontPhoto || frontPhoto
     if (!backup || removingBg) return
     setCropTarget(null)
     setRemovingBg(true)
-    setBgProgress('Cropping packaging…')
+    setBgProgress('Cropping photo…')
     setAiStatus(null)
     try {
       const cropped = await cropPhotoToStudioCard(backup, manualBox, 720)
@@ -279,9 +248,6 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       if (target === 'front') {
         setOriginalFrontPhoto('')
         setFrontPhoto(compressed)
-        if (settings.autoRemoveBg) {
-          handleRemoveBg(compressed)
-        }
       } else {
         setOriginalStampPhoto('')
         setStampPhoto(compressed)
@@ -332,7 +298,9 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       if (result.isDemo) {
         setAiStatus({
           type: 'demo',
-          text: 'Demo AI fill applied. Add your free Gemini API key in Settings to scan real labels & expiry dates.',
+          text: settings?.familyMode
+            ? 'Demo fill applied. Type the product name and expiry date below.'
+            : 'Demo AI fill applied. Add your free Gemini API key in Settings to scan real labels & expiry dates.',
         })
       } else {
         setAiStatus({
@@ -516,32 +484,21 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
                 id="remove-bg-btn"
                 type="button"
                 className="btn-clean-bg"
-                onClick={() => handleRemoveBg()}
+                onClick={() => setCropTarget('front')}
                 disabled={removingBg}
               >
                 {removingBg ? (
                   <>
                     <Loader2 size={15} className="spin" />
-                    <span>{bgProgress || 'Extracting packaging…'}</span>
+                    <span>{bgProgress || 'Cropping photo…'}</span>
                   </>
                 ) : (
                   <>
-                    <Wand2 size={15} />
-                    <span>{originalFrontPhoto ? 'Re-extract' : 'Extract Packaging'}</span>
+                    <Crop size={15} />
+                    <span>{originalFrontPhoto ? 'Re-crop Photo' : 'Crop Photo'}</span>
                   </>
                 )}
               </button>
-              {!removingBg && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setCropTarget('front')}
-                  title="Frame packaging manually"
-                >
-                  <Crop size={14} />
-                  <span>Crop</span>
-                </button>
-              )}
               {originalFrontPhoto && !removingBg && (
                 <button type="button" className="btn-secondary" onClick={handleUndoBg}>
                   <RotateCcw size={14} />
@@ -805,7 +762,6 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
           mode="packaging"
           imageSrc={originalFrontPhoto || frontPhoto}
           onCancel={() => setCropTarget(null)}
-          onExtract={(box) => handleRemoveBg(originalFrontPhoto || frontPhoto, box)}
           onCropOnly={handleCropOnly}
         />
       )}

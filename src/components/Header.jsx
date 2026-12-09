@@ -1,4 +1,8 @@
+import { useRef } from 'react'
 import { Cloud, Mail, RefreshCw, Sun } from 'lucide-react'
+
+const ADMIN_TAP_COUNT = 5
+const ADMIN_TAP_WINDOW_MS = 2500
 
 export default function Header({
   urgentCount,
@@ -8,7 +12,9 @@ export default function Header({
   onSyncClick,
   onAlertsClick,
   onTitleClick,
+  onSecretAdminTap,
 }) {
+  const tapHistoryRef = useRef([])
   const anyConnected = Boolean(driveConnected || reminderConnected)
   const pillLabel = syncing
     ? 'Syncing…'
@@ -20,6 +26,19 @@ export default function Header({
           ? 'Email Alerts On'
           : 'Local Mode'
 
+  function handleTitleTap() {
+    const now = Date.now()
+    const recent = tapHistoryRef.current.filter((t) => now - t < ADMIN_TAP_WINDOW_MS)
+    recent.push(now)
+    if (recent.length >= ADMIN_TAP_COUNT) {
+      tapHistoryRef.current = []
+      onSecretAdminTap?.()
+      return
+    }
+    tapHistoryRef.current = recent
+    onTitleClick?.()
+  }
+
   return (
     <header className="top-header">
       <button
@@ -28,13 +47,13 @@ export default function Header({
         className="header-icon-btn header-sun"
         onClick={onSyncClick}
         aria-label={anyConnected ? 'Sync pantry now' : 'Sync status'}
-        title={anyConnected ? 'Sync pantry now' : 'Set up Drive or email reminders'}
+        title={anyConnected ? 'Sync pantry now' : 'Check reminder status'}
       >
         {syncing ? <RefreshCw size={22} className="spin" /> : <Sun size={24} strokeWidth={2.2} />}
       </button>
 
       <div className="header-title-wrap">
-        <button type="button" onClick={onTitleClick}>
+        <button type="button" onClick={handleTitleTap}>
           <h1 className="header-title">Kitchen Shelf</h1>
         </button>
         <button

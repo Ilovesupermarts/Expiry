@@ -50,6 +50,7 @@ export default function AlertsView({
   const [copiedInvite, setCopiedInvite] = useState(false)
   const [setupOpen, setSetupOpen] = useState(() => !isValidWebhookUrl(settings.reminderWebhookUrl))
 
+  const isFamilyMode = Boolean(settings.familyMode)
   const hasWebhook = isValidWebhookUrl(settings.reminderWebhookUrl)
   const hasEmail = isValidEmail(settings.reminderEmail)
   const canSync = hasWebhook && hasEmail
@@ -59,6 +60,8 @@ export default function AlertsView({
     folderName: settings.driveFolderName || 'Expiry Pantry',
     email: settings.reminderEmail || '',
     secret: settings.reminderSecret || '',
+    geminiApiKey: settings.geminiApiKey || '',
+    geminiModel: settings.geminiModel || 'gemini-3.5-flash-lite',
     leadDays: settings.defaultRemindDays || 5,
     summaryMode: settings.reminderSummaryMode || 'full',
   })
@@ -213,7 +216,15 @@ export default function AlertsView({
         </div>
 
         <p style={{ fontSize: '0.83rem', color: 'var(--ink-soft)' }}>
-          Enter your own email to receive a morning summary of <strong>only the food on this phone</strong> (grouped by expiry with product photos), sent from your shared sender Gmail (e.g. <code>expiryfood@gmail.com</code>).
+          {isFamilyMode ? (
+            <>
+              Enter your email to get a morning summary of <strong>only the food on this phone</strong>, grouped by expiry date with product photos.
+            </>
+          ) : (
+            <>
+              Enter your own email to receive a morning summary of <strong>only the food on this phone</strong> (grouped by expiry with product photos), sent from your shared sender Gmail (e.g. <code>expiryfood@gmail.com</code>).
+            </>
+          )}
         </p>
 
         <div className="field-group">
@@ -265,7 +276,9 @@ export default function AlertsView({
 
         {!hasWebhook && (
           <p style={{ fontSize: '0.78rem', color: '#9c5b10' }}>
-            Complete the one-time sender setup below (or open a Family Setup Link) to turn on daily emails.
+            {isFamilyMode
+              ? 'Open your Family Invite link to turn on daily morning emails.'
+              : 'Complete the one-time sender setup below (or open a Family Setup Link) to turn on daily emails.'}
           </p>
         )}
 
@@ -291,111 +304,116 @@ export default function AlertsView({
           </button>
         </div>
 
-        <div className="field-row-2">
-          {hasWebhook && (
-            <button type="button" className="btn-ai-scan" onClick={handleShareFamilyInvite}>
-              {copiedInvite ? <Check size={15} /> : <Share2 size={15} />}
-              <span>{copiedInvite ? 'Invite Ready!' : 'Share Family Invite'}</span>
-            </button>
-          )}
-          {canSync && lastSyncLabel && (
+        {((!isFamilyMode && hasWebhook) || (canSync && lastSyncLabel)) && (
+          <div className={(!isFamilyMode && hasWebhook) && (canSync && lastSyncLabel) ? 'field-row-2' : undefined}>
+            {!isFamilyMode && hasWebhook && (
+              <button type="button" className="btn-ai-scan" onClick={handleShareFamilyInvite}>
+                {copiedInvite ? <Check size={15} /> : <Share2 size={15} />}
+                <span>{copiedInvite ? 'Invite Ready!' : 'Share Family Invite'}</span>
+              </button>
+            )}
+            {canSync && lastSyncLabel && (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ width: isFamilyMode || !hasWebhook ? '100%' : undefined }}
+                disabled={reminderSyncing}
+                onClick={() => onSyncReminders('unsubscribe')}
+              >
+                <PauseCircle size={15} />
+                <span>Pause Emails</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible One-Time Sender Setup (Owner Only) */}
+        {!isFamilyMode && (
+          <div className="setup-drawer">
             <button
               type="button"
-              className="btn-secondary"
-              disabled={reminderSyncing}
-              onClick={() => onSyncReminders('unsubscribe')}
+              className="setup-drawer-toggle"
+              aria-expanded={setupOpen}
+              onClick={() => setSetupOpen((open) => !open)}
             >
-              <PauseCircle size={15} />
-              <span>Pause Emails</span>
+              <span>One-Time Sender Setup (e.g. expiryfood@gmail.com)</span>
+              <ChevronDown size={16} className={setupOpen ? 'is-open' : ''} />
             </button>
-          )}
-        </div>
 
-        {/* Collapsible One-Time Sender Setup */}
-        <div className="setup-drawer">
-          <button
-            type="button"
-            className="setup-drawer-toggle"
-            aria-expanded={setupOpen}
-            onClick={() => setSetupOpen((open) => !open)}
-          >
-            <span>One-Time Sender Setup (e.g. expiryfood@gmail.com)</span>
-            <ChevronDown size={16} className={setupOpen ? 'is-open' : ''} />
-          </button>
+            {setupOpen && (
+              <div className="setup-drawer-body">
+                <div className="field-group">
+                  <label className="field-label" htmlFor="reminder-webhook-input">
+                    Apps Script Web App URL (ends in /exec)
+                  </label>
+                  <input
+                    id="reminder-webhook-input"
+                    className="field-input"
+                    type="url"
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    value={settings.reminderWebhookUrl}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        reminderWebhookUrl: e.target.value,
+                        lastReminderSyncAt: '',
+                      })
+                    }
+                  />
+                </div>
 
-          {setupOpen && (
-            <div className="setup-drawer-body">
-              <div className="field-group">
-                <label className="field-label" htmlFor="reminder-webhook-input">
-                  Apps Script Web App URL (ends in /exec)
-                </label>
-                <input
-                  id="reminder-webhook-input"
-                  className="field-input"
-                  type="url"
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  value={settings.reminderWebhookUrl}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...settings,
-                      reminderWebhookUrl: e.target.value,
-                      lastReminderSyncAt: '',
-                    })
-                  }
-                />
+                <div className="field-group">
+                  <label className="field-label" htmlFor="reminder-secret-input">
+                    Family Passcode (recommended — matches SYNC_SECRET in script)
+                  </label>
+                  <input
+                    id="reminder-secret-input"
+                    className="field-input"
+                    type="text"
+                    placeholder="e.g. kitchen2026"
+                    value={settings.reminderSecret}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        reminderSecret: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+
+                <pre className="code-snippet-box">{scriptCode}</pre>
+
+                <button type="button" className="btn-primary" onClick={handleCopyScript}>
+                  {copiedScript ? <Check size={16} /> : <Copy size={16} />}
+                  <span>{copiedScript ? 'Copied Apps Script!' : 'Copy Google Apps Script'}</span>
+                </button>
+
+                <ol className="steps-list">
+                  <li>
+                    Sign into <strong>script.google.com</strong> with your sender Gmail (e.g.{' '}
+                    <code>expiryfood@gmail.com</code>) → <strong>New Project</strong> → paste &amp; save.
+                    <em> (Includes your Gemini key privately so invited family can scan expiry dates without entering any API key.)</em>
+                  </li>
+                  <li>
+                    Click <strong>Deploy → New deployment → Web app</strong>: set <em>Execute as</em> to{' '}
+                    <strong>Me</strong> and <em>Who has access</em> to <strong>Anyone</strong>, then authorize
+                    Drive + Mail. <em>(Updating an existing script? Use Deploy → Manage deployments → Edit → New version so your URL stays the same.)</em>
+                  </li>
+                  <li>
+                    Paste the generated <strong>Web app URL</strong> (<code>.../exec</code>) into the field above.
+                  </li>
+                  <li>
+                    Open <strong>Triggers</strong> (clock icon) → <strong>Add Trigger</strong> →{' '}
+                    <code>sendExpiryDigest</code> → <strong>Time-driven → Day timer (8am–9am)</strong>.
+                  </li>
+                  <li>
+                    Tap <strong>Share Family Invite</strong> above and send it to your household — their link opens in clean Family Mode automatically!
+                  </li>
+                </ol>
               </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="reminder-secret-input">
-                  Family Passcode (recommended — matches SYNC_SECRET in script)
-                </label>
-                <input
-                  id="reminder-secret-input"
-                  className="field-input"
-                  type="text"
-                  placeholder="e.g. kitchen2026"
-                  value={settings.reminderSecret}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...settings,
-                      reminderSecret: e.target.value,
-                    })
-                  }
-                />
-              </div>
-
-              <pre className="code-snippet-box">{scriptCode}</pre>
-
-              <button type="button" className="btn-primary" onClick={handleCopyScript}>
-                {copiedScript ? <Check size={16} /> : <Copy size={16} />}
-                <span>{copiedScript ? 'Copied Apps Script!' : 'Copy Google Apps Script'}</span>
-              </button>
-
-              <ol className="steps-list">
-                <li>
-                  Sign into <strong>script.google.com</strong> with your sender Gmail (e.g.{' '}
-                  <code>expiryfood@gmail.com</code>) → <strong>New Project</strong> → paste &amp; save.
-                </li>
-                <li>
-                  Click <strong>Deploy → New deployment → Web app</strong>: set <em>Execute as</em> to{' '}
-                  <strong>Me</strong> and <em>Who has access</em> to <strong>Anyone</strong>, then authorize
-                  Drive + Mail. <em>(Updating an existing script? Use Deploy → Manage deployments → Edit → New version so your URL stays the same.)</em>
-                </li>
-                <li>
-                  Paste the generated <strong>Web app URL</strong> (<code>.../exec</code>) into the field above.
-                </li>
-                <li>
-                  Open <strong>Triggers</strong> (clock icon) → <strong>Add Trigger</strong> →{' '}
-                  <code>sendExpiryDigest</code> → <strong>Time-driven → Day timer (8am–9am)</strong>.
-                </li>
-                <li>
-                  Tap <strong>Share Family Invite</strong> above and send it to your household — they open it, enter
-                  their own email, and tap <strong>Save &amp; Test Email</strong>.
-                </li>
-              </ol>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* In-App / Browser Notifications */}

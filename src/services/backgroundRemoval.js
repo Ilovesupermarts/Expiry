@@ -8,7 +8,7 @@
  *   5. Warm Kitchen Shelf studio card compositing with grounded shadow
  */
 
-import { locateExpiryStamp, locateProductPackaging } from './aiVision'
+import { hasAiAccess, locateExpiryStamp, locateProductPackaging } from './aiVision'
 import {
   pickContrastingBackdropColor,
   refineCutoutMatte,
@@ -503,16 +503,7 @@ export async function extractExpiryStampPhoto(imageSrc, options = {}) {
     return { croppedUrl, found: true }
   }
 
-  if (!settings) {
-    return { croppedUrl: null, found: false }
-  }
-
-  const provider = settings.aiProvider || 'gemini'
-  const hasKey =
-    provider === 'openai'
-      ? Boolean(settings.openaiApiKey?.trim())
-      : Boolean(settings.geminiApiKey?.trim())
-  if (!hasKey) {
+  if (!settings || !hasAiAccess(settings)) {
     return { croppedUrl: null, found: false }
   }
 

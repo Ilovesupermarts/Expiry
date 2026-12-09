@@ -32,6 +32,8 @@ const RECIPIENT_EMAIL = ''; // Legacy fallback only (blank = sender Google accou
 const SENDER_NAME = 'Kitchen Shelf';
 const APP_URL = 'https://ilovesupermarts.github.io/Expiry/';
 const SYNC_SECRET = ''; // Recommended: set a shared family passcode (e.g. 'kitchen2026')
+const GEMINI_API_KEY = ''; // Optional: lets invited family phones scan labels & expiry dates without entering an API key
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const ALLOWED_EMAILS = []; // Optional allowlist, e.g. ['you@gmail.com', 'wife@gmail.com']
 const DEFAULT_REMIND_DAYS = 5;
 const DEFAULT_SUMMARY_MODE = 'full'; // 'full' (all items grouped) | 'urgent' (expiring soon only)
@@ -123,6 +125,12 @@ function doPost(e) {
       return jsonResponse({ ok: false, error: 'Invalid family passcode.' });
     }
 
+    const action = String(payload.action || 'sync').toLowerCase();
+
+    if (action === 'ai_vision') {
+      return jsonResponse(handleAiVisionProxy(payload));
+    }
+
     const email = normalizeEmail(payload.email);
     if (!email) {
       return jsonResponse({ ok: false, error: 'Please enter a valid email address.' });
@@ -134,8 +142,6 @@ function doPost(e) {
         return jsonResponse({ ok: false, error: 'This email is not on the allowed family list.' });
       }
     }
-
-    const action = String(payload.action || 'sync').toLowerCase();
 
     if (action === 'unsubscribe') {
       deleteSubscriberInventory(email);
@@ -905,3 +911,180 @@ function sendSummaryForSubscriber(toEmail, items, defaultLeadDays, summaryMode, 
     embeddedImages: imageBundle.embeddedCount,
   };
 }
+
+function splitDataUrlForGemini(dataUrl) {
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(String(dataUrl || ''));
+  if (!match) return null;
+  return { mimeType: match[1], base64: match[2] };
+}
+
+function parseGeminiJsonLoose(text) {
+  const cleaned = String(text || '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const first = cleaned.indexOf('{');
+  const last = cleaned.lastIndexOf('}');
+  const slice = first >= 0 && last > first ? cleaned.slice(first, last + 1) : cleaned;
+  return JSON.parse(slice);
+}
+
+function buildFamilyVisionPrompt(dateFormat, hasStampPhoto) {
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const formatHint =
+    dateFormat === 'DMY'
+      ? 'Assume ambiguous numeric dates like 05/06/26 are DD/MM/YY (Day first).'
+      : dateFormat === 'MDY'
+        ? 'Assume ambiguous numeric dates like 05/06/26 are MM/DD/YY (Month first).'
+        : 'Infer DD/MM vs MM/DD from packaging origin/language; if genuinely ambiguous, set confidence to "medium" or "low".';
+
+  const stampField = hasStampPhoto
+    ? ',\n  "stampDateBox": [ymin, xmin, ymax, xmax] // tight 0-1000 bounding box of ONLY the printed expiry date stamp in the LAST attached photo (or [] if not found)'
+    : '';
+  const stampRule = hasStampPhoto
+    ? '\n- For stampDateBox, use 0-1000 integer coordinates [ymin, xmin, ymax, xmax] on the LAST attached photo (the date close-up) tightly framing ONLY the printed expiry/best-before date and its immediate label (e.g. "EXP", "BB", "賞味期限") — exclude the rest of the product, hands, and background.'
+    : '';
+
+  return (
+    'You are a helpful kitchen pantry assistant analyzing food product photos.\n' +
+    "Today's date is " +
+    today +
+    '.\n' +
+    formatHint +
+    '\n\n' +
+    'Inspect the attached photo(s) (front of food product and/or close-up of expiry date stamp).\n' +
+    'Return ONLY valid JSON with these exact keys (no markdown fences):\n' +
+    '{\n' +
+    '  "name": "Short clear product name (2-5 words)",\n' +
+    '  "description": "Brief friendly 1-line description (brand, flavor/type, weight if visible)",\n' +
+    '  "expiryDate": "YYYY-MM-DD or empty string if unreadable",\n' +
+    '  "rawDateText": "Exact printed date text spotted, e.g. \'BB 18 DEC 26\' or \'\'",\n' +
+    '  "dateType": "Best Before" | "Use By" | "Expiry" | "Sell By" | "Estimated",\n' +
+    '  "confidence": "high" | "medium" | "low",\n' +
+    '  "zone": "fridge" | "shelf" | "freezer",\n' +
+    '  "openedDays": number of days item typically stays fresh after opening (integer, e.g. 5)' +
+    stampField +
+    '\n}\n\n' +
+    'Important rules:\n' +
+    '- Distinguish MFG/Production dates from EXP/Best Before dates. Only put the expiry/best-before date in expiryDate.\n' +
+    '- If only month & year appear (e.g. "08/2027"), use the last day of that month ("2027-08-31").\n' +
+    '- If no expiry date is visible at all, leave expiryDate as "" and set confidence to "low".' +
+    stampRule
+  );
+}
+
+function buildFamilyStampPrompt() {
+  return (
+    'Locate ONLY the printed expiry / best-before / use-by date stamp area in this photo.\n' +
+    'Return ONLY valid JSON with these exact keys (no markdown fences):\n' +
+    '{\n' +
+    '  "dateBox": [ymin, xmin, ymax, xmax],\n' +
+    '  "found": true | false\n' +
+    '}\n\n' +
+    'Coordinate rules (integers 0 to 1000, where 0 is top/left edge and 1000 is bottom/right edge):\n' +
+    '- dateBox: tight bounding box enclosing ONLY the printed expiry / best-before date and its immediate label (such as "EXP", "BB", "BEST BEFORE", "USE BY", "賞味期限", "消費期限", or the small dedicated white/contrast date strip containing the date).\n' +
+    '- Strictly EXCLUDE surrounding product packaging artwork, brand logos, nutrition tables, hands/fingers, and background outside the date strip.\n' +
+    '- If both MFG/production date and EXP/best-before date appear, frame ONLY the expiry/best-before date.\n' +
+    '- If no expiry date text is visible, set "found": false and "dateBox": [].'
+  );
+}
+
+function callGeminiFromAppsScript(apiKey, model, parts, temperature) {
+  const url =
+    'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(model) +
+    ':generateContent?key=' +
+    encodeURIComponent(apiKey);
+
+  return UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      contents: [{ parts: parts }],
+      generationConfig: {
+        temperature: temperature,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+}
+
+function handleAiVisionProxy(payload) {
+  const apiKey = String(GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: 'AI_NOT_CONFIGURED',
+      error: 'AI label scanner is not enabled in the family reminder script yet.',
+    };
+  }
+
+  const task = String(payload.task || 'analyze').toLowerCase();
+  const model = String(GEMINI_MODEL || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+  const fallbackModel = 'gemini-3.5-flash-lite';
+  const parts = [];
+  let temperature = 0.2;
+
+  if (task === 'locate_stamp') {
+    const stampImg = splitDataUrlForGemini(payload.stampPhoto || payload.image);
+    if (!stampImg) {
+      return { ok: false, error: 'Missing date photo.' };
+    }
+    temperature = 0.1;
+    parts.push({ text: buildFamilyStampPrompt() });
+    parts.push({ inline_data: { mime_type: stampImg.mimeType, data: stampImg.base64 } });
+  } else {
+    const frontImg = splitDataUrlForGemini(payload.frontPhoto);
+    const stampImg = splitDataUrlForGemini(payload.stampPhoto);
+    if (!frontImg && !stampImg) {
+      return { ok: false, error: 'Please snap or pick at least one photo first.' };
+    }
+    const dateFormat = String(payload.dateFormat || 'auto');
+    parts.push({ text: buildFamilyVisionPrompt(dateFormat, Boolean(stampImg)) });
+    if (frontImg) {
+      parts.push({ inline_data: { mime_type: frontImg.mimeType, data: frontImg.base64 } });
+    }
+    if (stampImg) {
+      parts.push({ inline_data: { mime_type: stampImg.mimeType, data: stampImg.base64 } });
+    }
+  }
+
+  let res = callGeminiFromAppsScript(apiKey, model, parts, temperature);
+  if (res.getResponseCode() === 404 && model !== fallbackModel) {
+    res = callGeminiFromAppsScript(apiKey, fallbackModel, parts, temperature);
+  }
+
+  const statusCode = res.getResponseCode();
+  const textBody = res.getContentText();
+  if (statusCode < 200 || statusCode >= 300) {
+    return {
+      ok: false,
+      error: 'AI service returned HTTP ' + statusCode + '. Please try again in a moment.',
+    };
+  }
+
+  const data = JSON.parse(textBody);
+  const rawText =
+    data &&
+    data.candidates &&
+    data.candidates[0] &&
+    data.candidates[0].content &&
+    data.candidates[0].content.parts &&
+    data.candidates[0].content.parts[0] &&
+    data.candidates[0].content.parts[0].text
+      ? data.candidates[0].content.parts[0].text
+      : '';
+
+  if (!rawText) {
+    return { ok: false, error: 'AI did not return a readable result. Please try again.' };
+  }
+
+  return {
+    ok: true,
+    result: parseGeminiJsonLoose(rawText),
+  };
+}
+

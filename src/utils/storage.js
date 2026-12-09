@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   defaultRemindDays: 3,
   browserNotifications: false,
   autoRemoveBg: false,
+  theme: 'cream',
+  familyMode: false,
 }
 
 export function createSampleItems() {
