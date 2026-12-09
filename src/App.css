@@ -14,6 +14,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
   box-shadow: 0 0 40px rgba(43, 33, 24, 0.09);
 }
 
@@ -182,13 +183,16 @@
   background: inherit;
 }
 
-/* Main Scrollable Body */
+/* Main Scrollable Body (Warm Dot-Journal Kitchen Paper) */
 .main-content {
   flex: 1;
   padding: 14px 15px 150px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  background-image: radial-gradient(rgba(148, 128, 102, 0.2) 1px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: 6px 6px;
 }
 
 /* Search & Utility Bar */
@@ -266,90 +270,265 @@
   white-space: nowrap;
 }
 
-/* Stretched Expiry Section Banners (6 Color-Coded Time Horizons) */
+/* Torn Masking-Tape Expiry Section Banners (6 Color-Coded Time Horizons) */
 .expiry-sections-list {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 18px;
 }
 
 .expiry-section {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
+}
+
+.expiry-section-banner-wrap {
+  margin: 2px -9px 1px;
+  transform: rotate(var(--banner-tilt, -0.8deg));
+  filter:
+    drop-shadow(0 5px 6px rgba(43, 33, 24, 0.16))
+    drop-shadow(0 1px 2px rgba(43, 33, 24, 0.11));
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+  will-change: transform;
+}
+
+.expiry-section-banner-wrap:hover {
+  transform: rotate(0deg) translateY(-1px);
+  filter:
+    drop-shadow(0 7px 9px rgba(43, 33, 24, 0.2))
+    drop-shadow(0 2px 3px rgba(43, 33, 24, 0.12));
+}
+
+.expiry-section-banner-wrap.section-tomorrow {
+  --banner-tilt: -1.05deg;
+}
+
+.expiry-section-banner-wrap.section-week1 {
+  --banner-tilt: 0.85deg;
+}
+
+.expiry-section-banner-wrap.section-week2 {
+  --banner-tilt: -0.7deg;
+}
+
+.expiry-section-banner-wrap.section-month1 {
+  --banner-tilt: 0.95deg;
+}
+
+.expiry-section-banner-wrap.section-month2 {
+  --banner-tilt: -0.85deg;
+}
+
+.expiry-section-banner-wrap.section-month3plus {
+  --banner-tilt: 0.65deg;
 }
 
 .expiry-section-banner {
-  margin: 0 -15px;
-  padding: 7px 16px;
+  position: relative;
+  width: 100%;
+  text-align: left;
+  padding: 8px 20px 10px 21px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border-top: 2px solid transparent;
-  border-bottom: 2px solid transparent;
+  background-color: var(--banner-bg);
+  background-image:
+    linear-gradient(
+      110deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0.04) 42%,
+      rgba(43, 33, 24, 0.04) 100%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.11) 0px,
+      rgba(255, 255, 255, 0.11) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  color: var(--banner-ink);
+  /* Organic hand-ripped paper/masking-tape silhouette (Pattern A) */
+  clip-path: polygon(
+    7px 1px,
+    24% 0px,
+    51% 2px,
+    78% 0px,
+    calc(100% - 7px) 1px,
+    calc(100% - 2px) 15%,
+    calc(100% - 9px) 30%,
+    calc(100% - 1px) 46%,
+    calc(100% - 10px) 62%,
+    calc(100% - 2px) 78%,
+    calc(100% - 8px) 92%,
+    calc(100% - 4px) 100%,
+    73% calc(100% - 2px),
+    45% 100%,
+    18% calc(100% - 1px),
+    6px 100%,
+    2px 85%,
+    9px 70%,
+    1px 54%,
+    10px 38%,
+    2px 22%,
+    8px 10%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.36),
-    0 2px 0 rgba(43, 33, 24, 0.06);
+    inset 0 2px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -2px 0 rgba(43, 33, 24, 0.12);
+}
+
+/* Alternate organic tear pattern for variety across sections */
+.expiry-section-banner.section-week1,
+.expiry-section-banner.section-month1,
+.expiry-section-banner.section-month3plus {
+  clip-path: polygon(
+    5px 2px,
+    30% 0px,
+    64% 2px,
+    calc(100% - 5px) 0px,
+    calc(100% - 10px) 16%,
+    calc(100% - 2px) 33%,
+    calc(100% - 9px) 50%,
+    calc(100% - 1px) 67%,
+    calc(100% - 10px) 84%,
+    calc(100% - 3px) 99%,
+    68% 100%,
+    36% calc(100% - 2px),
+    8px 100%,
+    10px 83%,
+    2px 67%,
+    9px 50%,
+    1px 33%,
+    8px 17%,
+    3px 6%
+  );
+}
+
+.expiry-section-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.expiry-section-doodle {
+  flex-shrink: 0;
+  opacity: 0.88;
+  transform: rotate(-4deg);
 }
 
 .expiry-section-title {
-  font-size: inherit;
-  font-weight: inherit;
-  letter-spacing: inherit;
-  line-height: 1.15;
+  font-family: var(--font-hand);
+  font-size: 1.54rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.05;
   margin: 0;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.expiry-section-title-text {
+  position: relative;
+  display: inline-block;
+}
+
+.expiry-section-title-text.is-circled {
+  padding: 2px 10px 3px 9px;
+}
+
+.expiry-hand-circle {
+  position: absolute;
+  left: -4px;
+  right: -5px;
+  top: -6px;
+  bottom: -6px;
+  width: calc(100% + 9px);
+  height: calc(100% + 12px);
+  pointer-events: none;
+  overflow: visible;
+  transform: rotate(-1.8deg);
+}
+
+.expiry-hand-underline {
+  position: absolute;
+  left: -2px;
+  right: -4px;
+  bottom: -4px;
+  width: calc(100% + 6px);
+  height: 7px;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.expiry-section-stub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1.5px dashed rgba(43, 33, 24, 0.28);
+  flex-shrink: 0;
 }
 
 .expiry-section-count {
-  font-size: 0.69rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  padding: 2px 8px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(43, 33, 24, 0.12);
+  background: rgba(255, 255, 255, 0.44);
+  border: 1.5px solid rgba(43, 33, 24, 0.22);
+  transform: rotate(2deg);
   white-space: nowrap;
 }
 
+.expiry-section-caret {
+  opacity: 0.72;
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.expiry-section-caret.is-collapsed {
+  transform: rotate(-90deg);
+}
+
 .expiry-section-banner.section-tomorrow {
-  background: var(--section-tomorrow-bg);
-  border-color: var(--section-tomorrow-border);
-  color: var(--section-tomorrow-ink);
+  --banner-bg: var(--section-tomorrow-bg);
+  --banner-ink: var(--section-tomorrow-ink);
+  padding-top: 10px;
+  padding-bottom: 11px;
+}
+
+.expiry-section-banner.section-tomorrow .expiry-section-left {
+  gap: 10px;
 }
 
 .expiry-section-banner.section-week1 {
-  background: var(--section-week1-bg);
-  border-color: var(--section-week1-border);
-  color: var(--section-week1-ink);
+  --banner-bg: var(--section-week1-bg);
+  --banner-ink: var(--section-week1-ink);
 }
 
 .expiry-section-banner.section-week2 {
-  background: var(--section-week2-bg);
-  border-color: var(--section-week2-border);
-  color: var(--section-week2-ink);
+  --banner-bg: var(--section-week2-bg);
+  --banner-ink: var(--section-week2-ink);
 }
 
 .expiry-section-banner.section-month1 {
-  background: var(--section-month1-bg);
-  border-color: var(--section-month1-border);
-  color: var(--section-month1-ink);
+  --banner-bg: var(--section-month1-bg);
+  --banner-ink: var(--section-month1-ink);
 }
 
 .expiry-section-banner.section-month2 {
-  background: var(--section-month2-bg);
-  border-color: var(--section-month2-border);
-  color: var(--section-month2-ink);
+  --banner-bg: var(--section-month2-bg);
+  --banner-ink: var(--section-month2-ink);
 }
 
 .expiry-section-banner.section-month3plus {
-  background: var(--section-month3plus-bg);
-  border-color: var(--section-month3plus-border);
-  color: var(--section-month3plus-ink);
+  --banner-bg: var(--section-month3plus-bg);
+  --banner-ink: var(--section-month3plus-ink);
 }
 
 /* Food Recipe Index Card */
@@ -384,6 +563,50 @@
     gap: 9px;
     padding: 7px;
   }
+}
+
+.card-photo-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 98px;
+}
+
+@media (max-width: 360px) {
+  .card-photo-frame {
+    min-height: 88px;
+  }
+}
+
+/* Translucent matte Scotch tape pinning the top-left corner of the thumbnail */
+.card-photo-tape {
+  position: absolute;
+  top: -4px;
+  left: -8px;
+  width: 36px;
+  height: 12px;
+  z-index: 3;
+  pointer-events: none;
+  transform: rotate(-28deg);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 249, 224, 0.78),
+    rgba(255, 253, 244, 0.62) 55%,
+    rgba(248, 239, 208, 0.76)
+  );
+  border: 1px solid rgba(198, 180, 140, 0.46);
+  box-shadow: 0 1px 2px rgba(43, 33, 24, 0.09);
+  backdrop-filter: blur(1px);
+  clip-path: polygon(
+    2px 0%,
+    calc(100% - 2px) 0%,
+    100% 28%,
+    calc(100% - 2px) 58%,
+    100% 100%,
+    2px 100%,
+    0% 68%,
+    2px 35%
+  );
 }
 
 .card-photo-wrap {
