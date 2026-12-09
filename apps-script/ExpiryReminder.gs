@@ -318,7 +318,8 @@ function sanitizeItems(items) {
       name: String(item.name || 'Unnamed Food').slice(0, 140),
       description: String(item.description || '').slice(0, 240),
       expiryDate: String(item.expiryDate || '').slice(0, 20),
-      zone: String(item.zone || 'fridge').slice(0, 30),
+      zone: String(item.zone || 'fridge').slice(0, 60),
+      storageDetails: String(item.storageDetails || '').slice(0, 240),
       opened: Boolean(item.opened),
       remindDaysBefore: item.remindDaysBefore ? Number(item.remindDaysBefore) : null,
       status: String(item.status || 'active'),
@@ -551,14 +552,16 @@ function formatBadgeLabel(diffDays) {
 }
 
 function getZoneStyle(zone) {
-  const z = String(zone || 'fridge').toLowerCase();
+  const raw = String(zone || 'fridge').trim();
+  const z = raw.toLowerCase();
   if (z === 'shelf') return { label: 'Shelf', bg: '#FFF2E3', ink: '#7A3F06' };
   if (z === 'freezer') return { label: 'Freezer', bg: '#E7F9F0', ink: '#15573A' };
   if (z === 'fridge') return { label: 'Fridge', bg: '#E6F5FE', ink: '#145075' };
+  if (z === 'other') return { label: 'Others', bg: '#F2ECFE', ink: '#513787' };
   return {
-    label: z.charAt(0).toUpperCase() + z.slice(1),
-    bg: '#F3EEE3',
-    ink: '#5C4F41',
+    label: raw || 'Kitchen',
+    bg: '#F2ECFE',
+    ink: '#513787',
   };
 }
 
@@ -586,6 +589,7 @@ function prepareActiveItems(items, defaultLeadDays, summaryMode) {
       name: item.name || 'Unnamed Food',
       description: item.description || '',
       zone: item.zone || 'fridge',
+      storageDetails: item.storageDetails || '',
       expiryDate: item.expiryDate || '',
       shortDate: formatShortDate(item.expiryDate, todayYear),
       diffDays: diffDays,

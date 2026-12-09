@@ -1,11 +1,17 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Camera,
+  Check,
+  ChevronDown,
   Crop,
   ImagePlus,
+  Layers,
   Loader2,
+  MapPin,
+  Refrigerator,
   RotateCcw,
   ScanText,
+  Snowflake,
   Sparkles,
   Wand2,
   X,
@@ -20,12 +26,30 @@ import { addDaysFromToday, compressImageFile } from '../utils/dates'
 import PackagingCropModal from './PackagingCropModal'
 
 const ZONES = [
-  { id: 'fridge', label: 'Fridge' },
-  { id: 'shelf', label: 'Shelf' },
-  { id: 'freezer', label: 'Freezer' },
+  { id: 'fridge', label: 'Fridge', hint: 'Chilled storage', icon: Refrigerator },
+  { id: 'shelf', label: 'Shelf', hint: 'Pantry & room temp', icon: Layers },
+  { id: 'freezer', label: 'Freezer', hint: 'Frozen storage', icon: Snowflake },
+  { id: 'other', label: 'Others', hint: 'Enter a custom location', icon: MapPin },
 ]
 
+const STANDARD_ZONE_IDS = new Set(['fridge', 'shelf', 'freezer'])
+const STORAGE_DETAILS_PLACEHOLDER =
+  'Optional — add more details (e.g. top shelf, crisper drawer, or extra notes)'
+
+function resolveInitialStorage(editingItem) {
+  const rawZone = editingItem?.zone
+  if (!rawZone) return { zone: 'fridge', customLocation: '' }
+  if (rawZone === 'other') {
+    return { zone: 'other', customLocation: editingItem?.customLocation || '' }
+  }
+  if (STANDARD_ZONE_IDS.has(rawZone)) {
+    return { zone: rawZone, customLocation: editingItem?.customLocation || '' }
+  }
+  return { zone: 'other', customLocation: String(rawZone) }
+}
+
 export default function ScanModal({ settings, editingItem, onClose, onSave }) {
+  const initialStorage = resolveInitialStorage(editingItem)
   const [frontPhoto, setFrontPhoto] = useState(editingItem?.photoUrl || '')
   const [originalFrontPhoto, setOriginalFrontPhoto] = useState(editingItem?.originalPhotoUrl || '')
   const [stampPhoto, setStampPhoto] = useState(editingItem?.stampPhotoUrl || '')
@@ -38,7 +62,12 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const [rawDateText, setRawDateText] = useState(editingItem?.rawDateText || '')
   const [dateType, setDateType] = useState(editingItem?.dateType || 'Best Before')
   const [confidence, setConfidence] = useState(editingItem?.confidence || '')
-  const [zone, setZone] = useState(editingItem?.zone || 'fridge')
+  const [zone, setZone] = useState(initialStorage.zone)
+  const [customLocation, setCustomLocation] = useState(initialStorage.customLocation)
+  const [storageDetails, setStorageDetails] = useState(editingItem?.storageDetails || '')
+  const [detailsFocused, setDetailsFocused] = useState(false)
+  const [zoneMenuOpen, setZoneMenuOpen] = useState(false)
+  const [zoneMenuUpward, setZoneMenuUpward] = useState(false)
   const [openedDays, setOpenedDays] = useState(editingItem?.openedDays || 5)
   const [remindDaysBefore, setRemindDaysBefore] = useState(
     editingItem?.remindDaysBefore ?? settings.defaultRemindDays ?? 3,
@@ -56,6 +85,90 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
   const frontGalleryRef = useRef(null)
   const stampCamRef = useRef(null)
   const stampGalleryRef = useRef(null)
+  const zoneDropdownRef = useRef(null)
+  const zoneMenuRef = useRef(null)
+  const customLocationInputRef = useRef(null)
+
+  const selectedZone = ZONES.find((z) => z.id === zone) || ZONES[0]
+  const SelectedZoneIcon = selectedZone.icon
+
+  function computeShouldOpenUpward() {
+    const triggerEl = zoneDropdownRef.current
+    if (!triggerEl) return false
+    const triggerRect = triggerEl.getBoundingClientRect()
+    const scrollParent = triggerEl.closest('.sheet-scroll')
+    const bounds = scrollParent
+      ? scrollParent.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight }
+    const spaceBelow = bounds.bottom - triggerRect.bottom
+    const spaceAbove = triggerRect.top - bounds.top
+    return spaceBelow < 235 && spaceAbove > spaceBelow
+  }
+
+  function toggleZoneMenu() {
+    setZoneMenuOpen((open) => {
+      const next = !open
+      if (next) setZoneMenuUpward(computeShouldOpenUpward())
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!zoneMenuOpen) return undefined
+
+    function handleOutsidePointer(e) {
+      if (zoneDropdownRef.current && !zoneDropdownRef.current.contains(e.target)) {
+        setZoneMenuOpen(false)
+      }
+    }
+
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        setZoneMenuOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handleOutsidePointer)
+    document.addEventListener('touchstart', handleOutsidePointer, { passive: true })
+    document.addEventListener('keydown', handleKeyDown)
+
+    const frameId = requestAnimationFrame(() => {
+      zoneMenuRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    })
+
+    return () => {
+      cancelAnimationFrame(frameId)
+      document.removeEventListener('mousedown', handleOutsidePointer)
+      document.removeEventListener('touchstart', handleOutsidePointer)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [zoneMenuOpen])
+
+  function handleSelectZone(nextZoneId) {
+    setZone(nextZoneId)
+    setZoneMenuOpen(false)
+    if (nextZoneId === 'other') {
+      requestAnimationFrame(() => {
+        customLocationInputRef.current?.focus()
+        customLocationInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      })
+    }
+  }
+
+  function handleZoneTriggerKeyDown(e) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!zoneMenuOpen) {
+        setZoneMenuUpward(computeShouldOpenUpward())
+        setZoneMenuOpen(true)
+        return
+      }
+      const idx = ZONES.findIndex((z) => z.id === zone)
+      const delta = e.key === 'ArrowDown' ? 1 : -1
+      const next = ZONES[(idx + delta + ZONES.length) % ZONES.length]
+      setZone(next.id)
+    }
+  }
 
   const hasAiKey =
     settings.aiProvider === 'openai'
@@ -253,6 +366,8 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
       dateType,
       confidence,
       zone,
+      customLocation: zone === 'other' ? customLocation.trim() : '',
+      storageDetails: storageDetails.trim(),
       openedDays: Number(openedDays) || 5,
       remindDaysBefore: Number(remindDaysBefore) || 3,
       photoUrl: frontPhoto,
@@ -573,20 +688,109 @@ export default function ScanModal({ settings, editingItem, onClose, onSave }) {
               </div>
             </div>
 
-            <div className="field-group">
-              <span className="field-label">Where is it stored?</span>
-              <div className="zone-picker">
-                {ZONES.map((z) => (
-                  <button
-                    key={z.id}
-                    type="button"
-                    className={`zone-chip ${z.id} ${zone === z.id ? 'selected' : ''}`}
-                    onClick={() => setZone(z.id)}
+            <div className="field-group" ref={zoneDropdownRef}>
+              <span className="field-label" id="food-zone-label">
+                Where is it stored?
+              </span>
+              <div className={`zone-dropdown ${zoneMenuOpen ? 'is-open' : ''}`}>
+                <button
+                  id="food-zone-trigger"
+                  type="button"
+                  className={`zone-dropdown-trigger ${selectedZone.id} ${zoneMenuOpen ? 'is-open' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={zoneMenuOpen}
+                  aria-controls="food-zone-listbox"
+                  aria-labelledby="food-zone-label food-zone-trigger-value"
+                  onClick={toggleZoneMenu}
+                  onKeyDown={handleZoneTriggerKeyDown}
+                >
+                  <span className="zone-dropdown-value" id="food-zone-trigger-value">
+                    <span className={`zone-icon-badge ${selectedZone.id}`} aria-hidden="true">
+                      <SelectedZoneIcon size={15} strokeWidth={2.2} />
+                    </span>
+                    <span className="zone-dropdown-text">{selectedZone.label}</span>
+                  </span>
+                  <ChevronDown
+                    size={17}
+                    strokeWidth={2.3}
+                    className={`zone-dropdown-caret ${zoneMenuOpen ? 'is-open' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {zoneMenuOpen && (
+                  <div
+                    ref={zoneMenuRef}
+                    id="food-zone-listbox"
+                    className={`zone-dropdown-menu ${zoneMenuUpward ? 'open-upward' : ''}`}
+                    role="listbox"
+                    aria-labelledby="food-zone-label"
                   >
-                    {z.label}
-                  </button>
-                ))}
+                    {ZONES.map((z) => {
+                      const ZoneIcon = z.icon
+                      const isSelected = zone === z.id
+                      return (
+                        <button
+                          key={z.id}
+                          id={`food-zone-option-${z.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          className={`zone-dropdown-option ${z.id} ${isSelected ? 'selected' : ''}`}
+                          onClick={() => handleSelectZone(z.id)}
+                        >
+                          <span className={`zone-icon-badge ${z.id}`} aria-hidden="true">
+                            <ZoneIcon size={15} strokeWidth={2.2} />
+                          </span>
+                          <span className="zone-option-copy">
+                            <span className="zone-option-label">{z.label}</span>
+                            <span className="zone-option-hint">{z.hint}</span>
+                          </span>
+                          {isSelected && (
+                            <span className="zone-option-check" aria-hidden="true">
+                              <Check size={15} strokeWidth={2.6} />
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
+            </div>
+
+            {zone === 'other' && (
+              <div className="field-group custom-location-field">
+                <label className="field-label" htmlFor="food-custom-location-input">
+                  Custom Location
+                </label>
+                <input
+                  ref={customLocationInputRef}
+                  id="food-custom-location-input"
+                  className="field-input"
+                  type="text"
+                  placeholder="e.g. Pantry, Countertop, Spice rack"
+                  value={customLocation}
+                  onChange={(e) => setCustomLocation(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="food-storage-details-input">
+                <span>More Details</span>
+                <span className="field-optional-tag">Optional</span>
+              </label>
+              <textarea
+                id="food-storage-details-input"
+                className="field-textarea storage-details-textarea"
+                rows={2}
+                placeholder={detailsFocused ? '' : STORAGE_DETAILS_PLACEHOLDER}
+                value={storageDetails}
+                onFocus={() => setDetailsFocused(true)}
+                onBlur={() => setDetailsFocused(false)}
+                onChange={(e) => setStorageDetails(e.target.value)}
+              />
             </div>
           </div>
 

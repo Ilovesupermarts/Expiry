@@ -60,7 +60,7 @@ export function triggerBrowserAlert(urgentItems) {
   const first = urgentItems[0]
   const more = urgentItems.length > 1 ? ` + ${urgentItems.length - 1} more` : ''
   new Notification(`Eat soon: ${first.name}${more}`, {
-    body: `${formatZoneLabel(first.zone)} · Expires ${formatReadableDate(first.expiryDate)}`,
+    body: `${formatZoneLabel(first.zone, first.customLocation)} · Expires ${formatReadableDate(first.expiryDate)}`,
   })
   return true
 }
@@ -78,9 +78,9 @@ export function buildMailtoDigestUrl(urgentItems, email = '') {
             : item.daysLeft === 0
               ? 'USE TODAY'
               : `in ${item.daysLeft} day(s)`
-        return `- ${item.name} (${when} · ${formatReadableDate(item.expiryDate)}) — ${formatZoneLabel(
-          item.zone,
-        )}`
+        const locationText = formatZoneLabel(item.zone, item.customLocation)
+        const detailsSuffix = item.storageDetails ? ` (${item.storageDetails})` : ''
+        return `- ${item.name} (${when} · ${formatReadableDate(item.expiryDate)}) — ${locationText}${detailsSuffix}`
       })
     : ['No items expiring soon right now!']
 
@@ -96,7 +96,9 @@ export function stripItemsForReminderSync(items) {
     name: item.name || 'Unnamed Food',
     description: item.description || '',
     expiryDate: item.expiryDate || '',
-    zone: item.zone || 'fridge',
+    zone: item.zone === 'other' ? (item.customLocation?.trim() || 'Others') : item.zone || 'fridge',
+    customLocation: item.customLocation || '',
+    storageDetails: item.storageDetails || '',
     opened: Boolean(item.opened),
     remindDaysBefore: item.remindDaysBefore ?? null,
     status: item.status || 'active',

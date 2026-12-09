@@ -165,11 +165,13 @@ function getReminderDateStr(item) {
   return toDateString(chosen).replace(/-/g, '')
 }
 
-export function formatZoneLabel(zone) {
+export function formatZoneLabel(zone, customLocation = '') {
   if (zone === 'fridge') return 'Fridge'
   if (zone === 'shelf') return 'Shelf'
   if (zone === 'freezer') return 'Freezer'
-  return 'Kitchen'
+  if (zone === 'other') return String(customLocation || '').trim() || 'Others'
+  const fallback = String(zone || '').trim()
+  return fallback || 'Kitchen'
 }
 
 export function buildGoogleCalendarUrl(item) {
@@ -182,10 +184,12 @@ export function buildGoogleCalendarUrl(item) {
   })()
 
   const title = `Use soon: ${item.name}`
+  const locationLabel = formatZoneLabel(item.zone, item.customLocation)
   const details = [
     item.description ? `Notes: ${item.description}` : '',
     `Expires: ${formatReadableDate(item.expiryDate)}`,
-    `Location: ${formatZoneLabel(item.zone)}`,
+    `Location: ${locationLabel}`,
+    item.storageDetails ? `Storage Details: ${item.storageDetails}` : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -203,10 +207,12 @@ export function downloadIcsReminder(item) {
   const dateCompact = getReminderDateStr(item)
   const stamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z'
   const esc = (str) => String(str || '').replace(/\n/g, '\\n').replace(/,/g, '\\,')
+  const locationLabel = formatZoneLabel(item.zone, item.customLocation)
   const desc = [
     item.description || '',
     `Expires on ${formatReadableDate(item.expiryDate)}`,
-    `Location: ${formatZoneLabel(item.zone)}`,
+    `Location: ${locationLabel}`,
+    item.storageDetails ? `Storage Details: ${item.storageDetails}` : '',
   ]
     .filter(Boolean)
     .join('\n')
