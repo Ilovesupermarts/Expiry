@@ -108,7 +108,7 @@ export default function App() {
     }
   }, [])
 
-  // Clear #setup=... hash from the address bar after importing Family Setup Link
+  // Clear #join/... or legacy #setup=... hash from the address bar after importing Family Invite
   useEffect(() => {
     if (!initialInvite) return
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)

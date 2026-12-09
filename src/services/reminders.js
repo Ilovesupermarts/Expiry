@@ -303,20 +303,67 @@ export async function syncItemsToReminderService({
   return data
 }
 
+const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]+)\/exec\/?$/i
+const APPS_SCRIPT_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
+
 export function buildFamilyInviteUrl({ webhookUrl, secret = '' }) {
   const cleanUrl = String(webhookUrl || '').trim()
   if (!isValidWebhookUrl(cleanUrl)) return ''
+  const cleanSecret = String(secret || '').trim()
+  const base = `${window.location.origin}${window.location.pathname}`
+
+  const scriptMatch = cleanUrl.match(APPS_SCRIPT_URL_RE)
+  if (scriptMatch) {
+    const scriptId = scriptMatch[1]
+    return cleanSecret
+      ? `${base}#join/${scriptId}/${encodeURIComponent(cleanSecret)}`
+      : `${base}#join/${scriptId}`
+  }
+
   const params = new URLSearchParams()
   params.set('url', cleanUrl)
-  if (secret && secret.trim()) {
-    params.set('pin', secret.trim())
+  if (cleanSecret) {
+    params.set('pin', cleanSecret)
   }
-  const base = `${window.location.origin}${window.location.pathname}`
   return `${base}#setup=${params.toString()}`
 }
 
+export function buildFamilyInviteShareData({ webhookUrl, secret = '' }) {
+  const url = buildFamilyInviteUrl({ webhookUrl, secret })
+  if (!url) return null
+  const title = 'Kitchen Shelf — Family Setup'
+  const text =
+    'Join Kitchen Shelf for daily food expiry reminders! Tap the link, enter your email, and press Save & Test Email.'
+  return {
+    title,
+    text,
+    url,
+    fullMessage: `${text}\n${url}`,
+  }
+}
+
 export function parseFamilyInviteFromHash(hash) {
-  const raw = String(hash || '')
+  const raw = String(hash || '').trim()
+
+  if (raw.startsWith('#join/')) {
+    const [rawId = '', ...rest] = raw.slice('#join/'.length).split('/')
+    const scriptId = rawId.trim()
+    if (!APPS_SCRIPT_ID_RE.test(scriptId)) return null
+    const encodedPin = rest.join('/').trim()
+    let pin = ''
+    if (encodedPin) {
+      try {
+        pin = decodeURIComponent(encodedPin).trim()
+      } catch {
+        pin = encodedPin
+      }
+    }
+    return {
+      reminderWebhookUrl: `https://script.google.com/macros/s/${scriptId}/exec`,
+      reminderSecret: pin,
+    }
+  }
+
   if (!raw.startsWith('#setup=')) return null
   const params = new URLSearchParams(raw.slice('#setup='.length))
   const url = (params.get('url') || '').trim()

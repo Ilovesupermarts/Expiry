@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import {
   buildAppsScriptSnippet,
-  buildFamilyInviteUrl,
+  buildFamilyInviteShareData,
   buildMailtoDigestUrl,
   isValidEmail,
   isValidWebhookUrl,
@@ -89,22 +89,40 @@ export default function AlertsView({
     }
   }
 
-  async function handleCopyFamilyInvite() {
-    const url = buildFamilyInviteUrl({
+  async function handleShareFamilyInvite() {
+    const shareData = buildFamilyInviteShareData({
       webhookUrl: settings.reminderWebhookUrl,
       secret: settings.reminderSecret,
     })
-    if (!url) {
+    if (!shareData) {
       onToast('Paste your Web App URL under One-Time Sender Setup first.')
       return
     }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareData.title,
+          text: shareData.text,
+          url: shareData.url,
+        })
+        setCopiedInvite(true)
+        onToast('Family invite shared!')
+        setTimeout(() => setCopiedInvite(false), 2600)
+        return
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        // Fall through to clipboard copy if Web Share is blocked or unavailable
+      }
+    }
+
     try {
-      await navigator.clipboard.writeText(url)
+      await navigator.clipboard.writeText(shareData.fullMessage)
       setCopiedInvite(true)
-      onToast('Family setup link copied! Send it to your wife so she only has to enter her email.')
+      onToast('Family invite copied! Paste it in Messages or WhatsApp so they only have to enter their email.')
       setTimeout(() => setCopiedInvite(false), 2800)
     } catch {
-      onToast('Could not copy link automatically.')
+      onToast('Could not share or copy invite automatically.')
     }
   }
 
@@ -275,9 +293,9 @@ export default function AlertsView({
 
         <div className="field-row-2">
           {hasWebhook && (
-            <button type="button" className="btn-ai-scan" onClick={handleCopyFamilyInvite}>
+            <button type="button" className="btn-ai-scan" onClick={handleShareFamilyInvite}>
               {copiedInvite ? <Check size={15} /> : <Share2 size={15} />}
-              <span>{copiedInvite ? 'Link Copied!' : 'Family Setup Link'}</span>
+              <span>{copiedInvite ? 'Invite Ready!' : 'Share Family Invite'}</span>
             </button>
           )}
           {canSync && lastSyncLabel && (
@@ -371,8 +389,8 @@ export default function AlertsView({
                   <code>sendExpiryDigest</code> → <strong>Time-driven → Day timer (8am–9am)</strong>.
                 </li>
                 <li>
-                  Tap <strong>Family Setup Link</strong> above and send it to your wife — she opens it, enters
-                  her own email, and taps <strong>Save &amp; Test Email</strong>.
+                  Tap <strong>Share Family Invite</strong> above and send it to your household — they open it, enter
+                  their own email, and tap <strong>Save &amp; Test Email</strong>.
                 </li>
               </ol>
             </div>
