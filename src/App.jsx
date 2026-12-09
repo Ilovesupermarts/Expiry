@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpDown, Search, Sparkles, X } from 'lucide-react'
+import { ArrowUpDown, ChevronDown, Search, Sparkles, X } from 'lucide-react'
 import './App.css'
 import AlertsView from './components/AlertsView'
 import BottomNav from './components/BottomNav'
@@ -10,6 +10,7 @@ import Header from './components/Header'
 import PhotoLightbox from './components/PhotoLightbox'
 import SavedView from './components/SavedView'
 import ScanModal from './components/ScanModal'
+import { HandCircle, HandUnderline, SectionDoodle } from './components/SectionDoodle'
 import SettingsView from './components/SettingsView'
 import {
   connectGoogleDrive,
@@ -43,6 +44,11 @@ export default function App() {
   const [activeZone, setActiveZone] = useState('all') // 'all' | 'fridge' | 'shelf' | 'freezer'
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('expiry') // 'expiry' | 'recent'
+  const [collapsedSections, setCollapsedSections] = useState(() => ({}))
+
+  function toggleSection(sectionId) {
+    setCollapsedSections((prev) => ({ ...prev, [sectionId]: !prev[sectionId] }))
+  }
 
   const [scanOpen, setScanOpen] = useState(false)
   const [editingItem, setEditingItem] = useState(null)
@@ -530,38 +536,74 @@ export default function App() {
                 </div>
               ) : (
                 <div className="expiry-sections-list">
-                  {groupedSections.map((section) => (
-                    <section
-                      key={section.id}
-                      className="expiry-section"
-                      aria-labelledby={`expiry-section-heading-${section.id}`}
-                    >
-                      <div className={`expiry-section-banner section-${section.id}`}>
-                        <h2
-                          id={`expiry-section-heading-${section.id}`}
-                          className="expiry-section-title"
-                        >
-                          {section.label}
-                        </h2>
-                        <span className="expiry-section-count">
-                          {section.items.length} {section.items.length === 1 ? 'item' : 'items'}
-                        </span>
-                      </div>
+                  {groupedSections.map((section) => {
+                    const isCollapsed = Boolean(collapsedSections[section.id])
+                    const isTomorrow = section.id === 'tomorrow'
+                    const isWeek1 = section.id === 'week1'
+                    return (
+                      <section
+                        key={section.id}
+                        className={`expiry-section ${isCollapsed ? 'is-collapsed' : ''}`}
+                        aria-labelledby={`expiry-section-heading-${section.id}`}
+                      >
+                        <div className={`expiry-section-banner-wrap section-${section.id}`}>
+                          <button
+                            type="button"
+                            className={`expiry-section-banner section-${section.id}`}
+                            aria-expanded={!isCollapsed}
+                            aria-controls={`expiry-section-cards-${section.id}`}
+                            onClick={() => toggleSection(section.id)}
+                          >
+                            <span className="expiry-section-left">
+                              <SectionDoodle sectionId={section.id} />
+                              <h2
+                                id={`expiry-section-heading-${section.id}`}
+                                className="expiry-section-title"
+                              >
+                                <span
+                                  className={`expiry-section-title-text ${isTomorrow ? 'is-circled' : ''}`}
+                                >
+                                  {section.label}
+                                  {isTomorrow && <HandCircle />}
+                                  {isWeek1 && <HandUnderline />}
+                                </span>
+                              </h2>
+                            </span>
+                            <span className="expiry-section-stub">
+                              <span className="expiry-section-count">
+                                {section.items.length}{' '}
+                                {section.items.length === 1 ? 'item' : 'items'}
+                              </span>
+                              <ChevronDown
+                                size={15}
+                                strokeWidth={2.5}
+                                className={`expiry-section-caret ${isCollapsed ? 'is-collapsed' : ''}`}
+                                aria-hidden="true"
+                              />
+                            </span>
+                          </button>
+                        </div>
 
-                      <div className="cards-stack">
-                        {section.items.map((item) => (
-                          <FoodCard
-                            key={item.id}
-                            item={item}
-                            onSelect={(card) => setSelectedItemId(card.id)}
-                            onPhotoClick={(card) => setLightboxItemId(card.id)}
-                            onMarkEaten={handleMarkEaten}
-                            onToggleOpened={handleToggleOpened}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ))}
+                        {!isCollapsed && (
+                          <div
+                            id={`expiry-section-cards-${section.id}`}
+                            className="cards-stack"
+                          >
+                            {section.items.map((item) => (
+                              <FoodCard
+                                key={item.id}
+                                item={item}
+                                onSelect={(card) => setSelectedItemId(card.id)}
+                                onPhotoClick={(card) => setLightboxItemId(card.id)}
+                                onMarkEaten={handleMarkEaten}
+                                onToggleOpened={handleToggleOpened}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )
+                  })}
                 </div>
               )}
             </>
