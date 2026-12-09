@@ -649,7 +649,7 @@ export default function App() {
                   <p>
                     {searchQuery
                       ? 'Try a different search word or switch to the All tab.'
-                      : 'Tap Take Photo below to snap a product and let AI log its expiry date.'}
+                      : 'Tap the camera button below to snap a product and let AI log its expiry date.'}
                   </p>
                 </div>
               ) : (
