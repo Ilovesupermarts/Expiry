@@ -2,6 +2,8 @@ import expiryScriptTemplate from '../../apps-script/ExpiryReminder.gs?raw'
 import { formatReadableDate, formatZoneLabel, getDaysRemaining } from '../utils/dates'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const SYNCED_THUMBS_KEY = 'kitchen_shelf_synced_thumbs_v1'
+const MAX_EMAIL_THUMBS = 50
 
 export function isValidEmail(email) {
   return EMAIL_RE.test(String(email || '').trim())
@@ -101,13 +103,127 @@ export function stripItemsForReminderSync(items) {
   }))
 }
 
+function getPhotoFingerprint(src) {
+  const s = String(src || '')
+  if (!s) return ''
+  return `${s.length}:${s.slice(0, 40)}:${s.slice(-24)}`
+}
+
+function loadSyncedThumbCache(scopeKey) {
+  try {
+    const raw = localStorage.getItem(SYNCED_THUMBS_KEY)
+    if (!raw) return {}
+    const all = JSON.parse(raw)
+    return all && typeof all[scopeKey] === 'object' ? all[scopeKey] : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveSyncedThumbCache(scopeKey, map) {
+  try {
+    const raw = localStorage.getItem(SYNCED_THUMBS_KEY)
+    const all = raw ? JSON.parse(raw) : {}
+    if (map) {
+      all[scopeKey] = map
+    } else {
+      delete all[scopeKey]
+    }
+    localStorage.setItem(SYNCED_THUMBS_KEY, JSON.stringify(all))
+  } catch {
+    // Non-fatal cache write failure
+  }
+}
+
+/**
+ * Center-crops a product photo into a crisp 1:1 square JPEG (~4–6 KB)
+ * composited onto Kitchen Shelf's warm paper cream so transparent packaging
+ * cutouts render cleanly inside Gmail, Apple Mail, and Outlook.
+ */
+export function createSquareEmailThumbnail(src, size = 140, quality = 0.72) {
+  return new Promise((resolve) => {
+    if (!src || typeof document === 'undefined') {
+      resolve('')
+      return
+    }
+    const img = new Image()
+    if (/^https?:\/\//i.test(src)) {
+      img.crossOrigin = 'anonymous'
+    }
+    img.onerror = () => resolve('')
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width
+        const h = img.naturalHeight || img.height
+        if (!w || !h) {
+          resolve('')
+          return
+        }
+        const side = Math.min(w, h)
+        const sx = Math.floor((w - side) / 2)
+        const sy = Math.floor((h - side) / 2)
+
+        const canvas = document.createElement('canvas')
+        canvas.width = size
+        canvas.height = size
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve('')
+          return
+        }
+        ctx.fillStyle = '#FAF6EC'
+        ctx.fillRect(0, 0, size, size)
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size)
+
+        const dataUrl = canvas.toDataURL('image/jpeg', quality)
+        const b64 = dataUrl.includes('base64,') ? dataUrl.split('base64,')[1] : ''
+        resolve(b64)
+      } catch {
+        resolve('')
+      }
+    }
+    img.src = src
+  })
+}
+
+async function buildThumbnailsPayload(items, scopeKey, forceAll) {
+  const cached = forceAll ? {} : loadSyncedThumbCache(scopeKey)
+  const activeWithPhotos = (Array.isArray(items) ? items : [])
+    .filter((item) => item && item.status !== 'consumed' && item.status !== 'discarded' && item.id && item.photoUrl)
+    .sort((a, b) => {
+      const da = getDaysRemaining(a.expiryDate) ?? 99999
+      const db = getDaysRemaining(b.expiryDate) ?? 99999
+      return da - db
+    })
+    .slice(0, MAX_EMAIL_THUMBS)
+
+  const thumbnails = {}
+  const nextFingerprints = {}
+
+  for (const item of activeWithPhotos) {
+    const fp = getPhotoFingerprint(item.photoUrl)
+    nextFingerprints[item.id] = fp
+    if (!forceAll && cached[item.id] === fp) {
+      continue
+    }
+    const b64 = await createSquareEmailThumbnail(item.photoUrl)
+    if (b64) {
+      thumbnails[item.id] = b64
+    }
+  }
+
+  return { thumbnails, nextFingerprints }
+}
+
 export async function syncItemsToReminderService({
   webhookUrl,
   secret = '',
   email,
   items = [],
   defaultRemindDays = 5,
+  summaryMode = 'full',
   action = 'sync',
+  forceAllThumbs = false,
 }) {
   const cleanUrl = String(webhookUrl || '').trim()
   const cleanEmail = String(email || '').trim().toLowerCase()
@@ -118,6 +234,26 @@ export async function syncItemsToReminderService({
   if (!isValidEmail(cleanEmail)) {
     throw new Error('Enter a valid email address first.')
   }
+
+  const scopeKey = `${cleanUrl}|${cleanEmail}`
+  const isUnsubscribe = action === 'unsubscribe'
+  const shouldForceThumbs = Boolean(forceAllThumbs || action === 'test')
+
+  let thumbnails = undefined
+  let nextFingerprints = null
+
+  if (!isUnsubscribe) {
+    const built = await buildThumbnailsPayload(items, scopeKey, shouldForceThumbs)
+    nextFingerprints = built.nextFingerprints
+    if (Object.keys(built.thumbnails).length > 0) {
+      thumbnails = built.thumbnails
+    }
+  }
+
+  const appUrl =
+    typeof window !== 'undefined' && window.location?.protocol === 'https:'
+      ? `${window.location.origin}${window.location.pathname}`
+      : ''
 
   // Use text/plain so the browser sends a simple CORS request without an OPTIONS preflight
   // (Google Apps Script Web Apps do not respond to CORS preflight requests).
@@ -132,7 +268,10 @@ export async function syncItemsToReminderService({
       secret: String(secret || '').trim(),
       email: cleanEmail,
       defaultRemindDays: Number(defaultRemindDays) || 5,
+      summaryMode: summaryMode === 'urgent' ? 'urgent' : 'full',
+      ...(appUrl ? { appUrl } : {}),
       items: stripItemsForReminderSync(items),
+      ...(thumbnails ? { thumbnails } : {}),
     }),
   })
 
@@ -153,6 +292,12 @@ export async function syncItemsToReminderService({
 
   if (!data?.ok) {
     throw new Error(data?.error || 'Reminder service could not save your shelf.')
+  }
+
+  if (isUnsubscribe) {
+    saveSyncedThumbCache(scopeKey, null)
+  } else if (nextFingerprints) {
+    saveSyncedThumbCache(scopeKey, nextFingerprints)
   }
 
   return data
@@ -194,15 +339,18 @@ export function buildAppsScriptSnippet({
   email = '',
   secret = '',
   leadDays = 5,
+  summaryMode = 'full',
 }) {
   const safeFolder = escapeSingleQuotedJs(folderName || 'Expiry Pantry')
   const safeEmail = escapeSingleQuotedJs(email || '')
   const safeSecret = escapeSingleQuotedJs(secret || '')
   const safeLead = Number(leadDays) || 5
+  const safeMode = summaryMode === 'urgent' ? 'urgent' : 'full'
 
   return expiryScriptTemplate
     .replace(/const FOLDER_NAME = '.*?';/, `const FOLDER_NAME = '${safeFolder}';`)
     .replace(/const RECIPIENT_EMAIL = '.*?';/, `const RECIPIENT_EMAIL = '${safeEmail}';`)
     .replace(/const SYNC_SECRET = '.*?';/, `const SYNC_SECRET = '${safeSecret}';`)
     .replace(/const DEFAULT_REMIND_DAYS = \d+;/, `const DEFAULT_REMIND_DAYS = ${safeLead};`)
+    .replace(/const DEFAULT_SUMMARY_MODE = '.*?';/, `const DEFAULT_SUMMARY_MODE = '${safeMode}';`)
 }

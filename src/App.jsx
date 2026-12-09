@@ -152,6 +152,7 @@ export default function App() {
         email: cfg.reminderEmail,
         items: nextItems,
         defaultRemindDays: cfg.defaultRemindDays,
+        summaryMode: cfg.reminderSummaryMode || 'full',
         action: 'sync',
       })
       patchSettings({ lastReminderSyncAt: res.updatedAt || new Date().toISOString() })
@@ -170,6 +171,7 @@ export default function App() {
         email: cfg.reminderEmail,
         items,
         defaultRemindDays: cfg.defaultRemindDays,
+        summaryMode: cfg.reminderSummaryMode || 'full',
         action,
       })
       if (action === 'unsubscribe') {
@@ -366,7 +368,7 @@ export default function App() {
     )
     commitItems(nextItems)
     showToast(`Updated photo for "${item.name}"`)
-    autoSyncDrive(nextItems)
+    autoSyncAll(nextItems)
   }
 
   async function handleDeleteItem(item) {

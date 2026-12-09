@@ -1,10 +1,11 @@
 /**
- * Kitchen Shelf — Automated Daily Expiry Email Reminder (Google Apps Script)
+ * Kitchen Shelf — Automated Daily Pantry Summary Email (Google Apps Script)
  *
  * Supports multi-user family reminders from one dedicated sender account
  * (e.g. expiryfood@gmail.com): each family member enters their own email in
- * the app, their shelf syncs privately under their email, and every morning
- * this script emails each person ONLY their own expiring food.
+ * the app, their shelf + tiny private product thumbnails sync under their
+ * email, and every morning this script emails each person a formatted daily
+ * summary of ONLY their own food, grouped by expiry category with inline photos.
  *
  * One-time setup (100% free, runs in your sender Google account):
  * 1. Sign into https://script.google.com with your sender Gmail (e.g. expiryfood@gmail.com)
@@ -14,6 +15,7 @@
  *      - Execute as: Me (your sender Gmail)
  *      - Who has access: Anyone
  *    Authorize Drive + Mail when prompted, and copy the Web app URL (.../exec).
+ *    (If updating an existing deployment: Deploy -> Manage deployments -> Edit -> New version.)
  * 4. Open "Triggers" (clock icon on the left) -> "Add Trigger":
  *      - Function: sendExpiryDigest
  *      - Event source: Time-driven
@@ -24,12 +26,85 @@
 
 const FOLDER_NAME = 'Expiry Pantry';
 const SUBSCRIBERS_FOLDER = 'subscribers';
+const THUMBS_FOLDER = 'thumbs';
 const INVENTORY_FILE = 'inventory.json'; // Legacy single-user fallback
 const RECIPIENT_EMAIL = ''; // Legacy fallback only (blank = sender Google account email)
 const SENDER_NAME = 'Kitchen Shelf';
+const APP_URL = 'https://ilovesupermarts.github.io/Expiry/';
 const SYNC_SECRET = ''; // Recommended: set a shared family passcode (e.g. 'kitchen2026')
 const ALLOWED_EMAILS = []; // Optional allowlist, e.g. ['you@gmail.com', 'wife@gmail.com']
 const DEFAULT_REMIND_DAYS = 5;
+const DEFAULT_SUMMARY_MODE = 'full'; // 'full' (all items grouped) | 'urgent' (expiring soon only)
+const MAX_INLINE_IMAGES = 50;
+
+const EXPIRY_SECTIONS = [
+  {
+    id: 'tomorrow',
+    label: 'Tomorrow',
+    icon: '🔥',
+    maxDays: 1,
+    bg: '#FF7A6B',
+    border: '#DC4A3A',
+    ink: '#2A0E0A',
+    badgeBg: '#FFE2DF',
+    badgeInk: '#9E2418',
+  },
+  {
+    id: 'week1',
+    label: '1 Week',
+    icon: '⏳',
+    maxDays: 7,
+    bg: '#FFA95C',
+    border: '#DD7C26',
+    ink: '#2E1704',
+    badgeBg: '#FFF1DC',
+    badgeInk: '#9A4E07',
+  },
+  {
+    id: 'week2',
+    label: '2 Weeks',
+    icon: '🗓️',
+    maxDays: 14,
+    bg: '#FFD447',
+    border: '#D9A00C',
+    ink: '#2B1F04',
+    badgeBg: '#FFF7D6',
+    badgeInk: '#7E5A00',
+  },
+  {
+    id: 'month1',
+    label: '1 Month',
+    icon: '🌿',
+    maxDays: 30,
+    bg: '#C9E865',
+    border: '#8FB526',
+    ink: '#1E2B06',
+    badgeBg: '#EFF8D1',
+    badgeInk: '#3F590A',
+  },
+  {
+    id: 'month2',
+    label: '2 Months',
+    icon: '🍃',
+    maxDays: 90,
+    bg: '#9BE8BE',
+    border: '#4FB57D',
+    ink: '#103622',
+    badgeBg: '#E3F8EC',
+    badgeInk: '#145C36',
+  },
+  {
+    id: 'month3plus',
+    label: 'More than 3 Months',
+    icon: '📦',
+    maxDays: Infinity,
+    bg: '#9AD5F8',
+    border: '#4EA0D4',
+    ink: '#0F2B40',
+    badgeBg: '#E3F3FD',
+    badgeInk: '#154B6E',
+  },
+];
 
 function doGet() {
   return jsonResponse({
@@ -73,17 +148,33 @@ function doPost(e) {
 
     const items = Array.isArray(payload.items) ? sanitizeItems(payload.items) : [];
     const leadDays = Number(payload.defaultRemindDays) || DEFAULT_REMIND_DAYS;
-    const saved = saveSubscriberInventory(email, items, leadDays);
+    const summaryMode = payload.summaryMode === 'urgent' ? 'urgent' : 'full';
+    const appUrl = sanitizeAppUrl(payload.appUrl) || APP_URL;
+
+    const saved = saveSubscriberInventory(email, items, leadDays, summaryMode, appUrl);
+
+    if (payload.thumbnails && typeof payload.thumbnails === 'object') {
+      saveSubscriberThumbnails(email, payload.thumbnails, items);
+    } else {
+      cleanupSubscriberThumbnails(email, items);
+    }
 
     if (action === 'test') {
-      const urgent = collectUrgentItems(items, leadDays);
-      sendDigestEmail(email, urgent, true);
+      const result = sendSummaryForSubscriber(
+        email,
+        items,
+        leadDays,
+        summaryMode,
+        appUrl,
+        true
+      );
       return jsonResponse({
         ok: true,
         action: 'test',
         email: email,
         itemCount: items.length,
-        urgentCount: urgent.length,
+        includedCount: result.includedCount,
+        embeddedImages: result.embeddedImages,
         updatedAt: saved.updatedAt,
       });
     }
@@ -127,14 +218,32 @@ function sendExpiryDigest() {
         if (!email) continue;
         const items = Array.isArray(data.items) ? data.items : [];
         const leadDays = Number(data.defaultRemindDays) || DEFAULT_REMIND_DAYS;
-        const urgent = collectUrgentItems(items, leadDays);
+        const summaryMode = data.summaryMode === 'urgent' ? 'urgent' : DEFAULT_SUMMARY_MODE;
+        const appUrl = sanitizeAppUrl(data.appUrl) || APP_URL;
         emailed[email] = true;
-        if (urgent.length === 0) {
-          Logger.log('No urgent items today for ' + email);
-          continue;
+
+        const result = sendSummaryForSubscriber(
+          email,
+          items,
+          leadDays,
+          summaryMode,
+          appUrl,
+          false
+        );
+        if (result.sent) {
+          Logger.log(
+            'Sent ' +
+              summaryMode +
+              ' summary (' +
+              result.includedCount +
+              ' items, ' +
+              result.embeddedImages +
+              ' photos) to ' +
+              email
+          );
+        } else {
+          Logger.log('No items to email today for ' + email);
         }
-        sendDigestEmail(email, urgent, false);
-        Logger.log('Sent digest (' + urgent.length + ' items) to ' + email);
       } catch (err) {
         Logger.log('Skipped subscriber file ' + file.getName() + ': ' + err);
       }
@@ -150,10 +259,16 @@ function sendExpiryDigest() {
         const raw = legacyFiles.next().getBlob().getDataAsString('UTF-8');
         const data = JSON.parse(raw);
         const items = Array.isArray(data) ? data : data.items || [];
-        const urgent = collectUrgentItems(items, DEFAULT_REMIND_DAYS);
-        if (urgent.length > 0) {
-          sendDigestEmail(legacyEmail, urgent, false);
-          Logger.log('Sent legacy digest (' + urgent.length + ' items) to ' + legacyEmail);
+        const result = sendSummaryForSubscriber(
+          legacyEmail,
+          items,
+          DEFAULT_REMIND_DAYS,
+          DEFAULT_SUMMARY_MODE,
+          APP_URL,
+          false
+        );
+        if (result.sent) {
+          Logger.log('Sent legacy summary (' + result.includedCount + ' items) to ' + legacyEmail);
         }
       } catch (err) {
         Logger.log('Legacy inventory error: ' + err);
@@ -174,6 +289,12 @@ function normalizeEmail(value) {
   return cleaned;
 }
 
+function sanitizeAppUrl(value) {
+  const cleaned = String(value || '').trim();
+  if (/^https:\/\/[^\s"'<>]+$/i.test(cleaned)) return cleaned;
+  return '';
+}
+
 function escapeHtml(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -181,6 +302,13 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function safeThumbFileName(itemId) {
+  const cleaned = String(itemId || '')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 90);
+  return (cleaned || 'item') + '.jpg';
 }
 
 function sanitizeItems(items) {
@@ -208,7 +336,11 @@ function subscriberFileName(email) {
   return encodeURIComponent(email) + '.json';
 }
 
-function saveSubscriberInventory(email, items, defaultRemindDays) {
+function subscriberThumbFolderName(email) {
+  return encodeURIComponent(email);
+}
+
+function saveSubscriberInventory(email, items, defaultRemindDays, summaryMode, appUrl) {
   const rootFolder = getOrCreateFolder(FOLDER_NAME, null);
   const subFolder = getOrCreateFolder(SUBSCRIBERS_FOLDER, rootFolder);
   const fileName = subscriberFileName(email);
@@ -217,6 +349,8 @@ function saveSubscriberInventory(email, items, defaultRemindDays) {
     email: email,
     updatedAt: new Date().toISOString(),
     defaultRemindDays: Number(defaultRemindDays) || DEFAULT_REMIND_DAYS,
+    summaryMode: summaryMode === 'urgent' ? 'urgent' : 'full',
+    appUrl: appUrl || APP_URL,
     items: items,
   };
   const jsonText = JSON.stringify(record, null, 2);
@@ -231,135 +365,539 @@ function saveSubscriberInventory(email, items, defaultRemindDays) {
   return record;
 }
 
+function getSubscriberThumbsFolder(email, createIfMissing) {
+  const rootFolders = DriveApp.getFoldersByName(FOLDER_NAME);
+  if (!rootFolders.hasNext()) {
+    if (!createIfMissing) return null;
+  }
+  const rootFolder = createIfMissing ? getOrCreateFolder(FOLDER_NAME, null) : rootFolders.next();
+
+  const subIter = rootFolder.getFoldersByName(SUBSCRIBERS_FOLDER);
+  if (!subIter.hasNext() && !createIfMissing) return null;
+  const subFolder = createIfMissing
+    ? getOrCreateFolder(SUBSCRIBERS_FOLDER, rootFolder)
+    : subIter.next();
+
+  const thumbsRootIter = subFolder.getFoldersByName(THUMBS_FOLDER);
+  if (!thumbsRootIter.hasNext() && !createIfMissing) return null;
+  const thumbsRoot = createIfMissing
+    ? getOrCreateFolder(THUMBS_FOLDER, subFolder)
+    : thumbsRootIter.next();
+
+  const userFolderName = subscriberThumbFolderName(email);
+  const userIter = thumbsRoot.getFoldersByName(userFolderName);
+  if (!userIter.hasNext() && !createIfMissing) return null;
+  return createIfMissing ? getOrCreateFolder(userFolderName, thumbsRoot) : userIter.next();
+}
+
+function saveSubscriberThumbnails(email, thumbnailsObj, items) {
+  const keys = Object.keys(thumbnailsObj || {});
+  if (keys.length === 0) {
+    cleanupSubscriberThumbnails(email, items);
+    return;
+  }
+
+  const userThumbsFolder = getSubscriberThumbsFolder(email, true);
+  keys.slice(0, MAX_INLINE_IMAGES + 10).forEach(function (itemId) {
+    const raw = String(thumbnailsObj[itemId] || '').trim();
+    if (!raw || raw.length > 120000) return;
+    try {
+      const b64 = raw.indexOf('base64,') !== -1 ? raw.split('base64,')[1] : raw;
+      const bytes = Utilities.base64Decode(b64);
+      const fileName = safeThumbFileName(itemId);
+      const existing = userThumbsFolder.getFilesByName(fileName);
+      while (existing.hasNext()) {
+        existing.next().setTrashed(true);
+      }
+      const blob = Utilities.newBlob(bytes, 'image/jpeg', fileName);
+      userThumbsFolder.createFile(blob);
+    } catch (err) {
+      Logger.log('Skipped thumbnail for ' + itemId + ': ' + err);
+    }
+  });
+
+  cleanupSubscriberThumbnails(email, items);
+}
+
+function cleanupSubscriberThumbnails(email, items) {
+  const userThumbsFolder = getSubscriberThumbsFolder(email, false);
+  if (!userThumbsFolder) return;
+
+  const activeNames = {};
+  (items || []).forEach(function (item) {
+    if (item && item.status !== 'consumed' && item.status !== 'discarded' && item.id) {
+      activeNames[safeThumbFileName(item.id)] = true;
+    }
+  });
+
+  const files = userThumbsFolder.getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    if (!activeNames[file.getName()]) {
+      file.setTrashed(true);
+    }
+  }
+}
+
+function loadSubscriberInlineImages(email, orderedItems) {
+  const cidByItemId = {};
+  const inlineImages = {};
+  let embeddedCount = 0;
+
+  const userThumbsFolder = getSubscriberThumbsFolder(email, false);
+  if (!userThumbsFolder) {
+    return { cidByItemId: cidByItemId, inlineImages: inlineImages, embeddedCount: 0 };
+  }
+
+  const fileMap = {};
+  const files = userThumbsFolder.getFiles();
+  while (files.hasNext()) {
+    const f = files.next();
+    fileMap[f.getName()] = f;
+  }
+
+  for (let i = 0; i < orderedItems.length && embeddedCount < MAX_INLINE_IMAGES; i += 1) {
+    const item = orderedItems[i];
+    if (!item || !item.id) continue;
+    const fileName = safeThumbFileName(item.id);
+    const file = fileMap[fileName];
+    if (!file) continue;
+    try {
+      const cid = 'thumb_' + embeddedCount;
+      const blob = file.getBlob().setName(cid + '.jpg');
+      inlineImages[cid] = blob;
+      cidByItemId[item.id] = cid;
+      embeddedCount += 1;
+    } catch (err) {
+      Logger.log('Could not read thumbnail ' + fileName + ': ' + err);
+    }
+  }
+
+  return {
+    cidByItemId: cidByItemId,
+    inlineImages: inlineImages,
+    embeddedCount: embeddedCount,
+  };
+}
+
 function deleteSubscriberInventory(email) {
   const rootFolders = DriveApp.getFoldersByName(FOLDER_NAME);
   if (!rootFolders.hasNext()) return;
   const subFolders = rootFolders.next().getFoldersByName(SUBSCRIBERS_FOLDER);
   if (!subFolders.hasNext()) return;
-  const files = subFolders.next().getFilesByName(subscriberFileName(email));
+  const subFolder = subFolders.next();
+
+  const files = subFolder.getFilesByName(subscriberFileName(email));
   while (files.hasNext()) {
     files.next().setTrashed(true);
   }
+
+  const userThumbsFolder = getSubscriberThumbsFolder(email, false);
+  if (userThumbsFolder) {
+    userThumbsFolder.setTrashed(true);
+  }
 }
 
-function collectUrgentItems(items, defaultLeadDays) {
+function computeDiffDays(expiryDateStr, today) {
+  if (!expiryDateStr) return null;
+  const parts = String(expiryDateStr).split('-').map(Number);
+  if (parts.length !== 3 || isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2])) {
+    return null;
+  }
+  const exp = new Date(parts[0], parts[1] - 1, parts[2]);
+  exp.setHours(0, 0, 0, 0);
+  return Math.round((exp.getTime() - today.getTime()) / 86400000);
+}
+
+function formatShortDate(expiryDateStr, todayYear) {
+  if (!expiryDateStr) return 'No date';
+  const parts = String(expiryDateStr).split('-').map(Number);
+  if (parts.length !== 3 || isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2])) {
+    return expiryDateStr;
+  }
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  const mName = months[parts[1] - 1] || '';
+  if (parts[0] !== todayYear) {
+    return mName + ' ' + parts[2] + ', ' + parts[0];
+  }
+  return mName + ' ' + parts[2];
+}
+
+function formatBadgeLabel(diffDays) {
+  if (diffDays === null) return 'NO DATE';
+  if (diffDays < 0) {
+    const abs = Math.abs(diffDays);
+    return abs === 1 ? 'EXPIRED 1D AGO' : 'EXPIRED ' + abs + 'D AGO';
+  }
+  if (diffDays === 0) return 'USE TODAY';
+  if (diffDays === 1) return 'TOMORROW';
+  if (diffDays <= 7) return diffDays + ' DAYS LEFT';
+  if (diffDays <= 30) return diffDays + ' DAYS';
+  const months = Math.max(1, Math.round(diffDays / 30));
+  return months === 1 ? '1 MONTH' : months + ' MONTHS';
+}
+
+function getZoneStyle(zone) {
+  const z = String(zone || 'fridge').toLowerCase();
+  if (z === 'shelf') return { label: 'Shelf', bg: '#FFF2E3', ink: '#7A3F06' };
+  if (z === 'freezer') return { label: 'Freezer', bg: '#E7F9F0', ink: '#15573A' };
+  if (z === 'fridge') return { label: 'Fridge', bg: '#E6F5FE', ink: '#145075' };
+  return {
+    label: z.charAt(0).toUpperCase() + z.slice(1),
+    bg: '#F3EEE3',
+    ink: '#5C4F41',
+  };
+}
+
+function getSectionForDays(diffDays) {
+  if (diffDays === null) return EXPIRY_SECTIONS[EXPIRY_SECTIONS.length - 1];
+  for (let i = 0; i < EXPIRY_SECTIONS.length; i += 1) {
+    if (diffDays <= EXPIRY_SECTIONS[i].maxDays) return EXPIRY_SECTIONS[i];
+  }
+  return EXPIRY_SECTIONS[EXPIRY_SECTIONS.length - 1];
+}
+
+function prepareActiveItems(items, defaultLeadDays, summaryMode) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+  const todayYear = today.getFullYear();
 
-  const urgent = [];
-  items.forEach(function (item) {
-    if (!item || item.status === 'consumed' || item.status === 'discarded' || !item.expiryDate) {
-      return;
-    }
-    const parts = String(item.expiryDate).split('-').map(Number);
-    if (parts.length !== 3 || isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2])) {
-      return;
-    }
-    const exp = new Date(parts[0], parts[1] - 1, parts[2]);
-    const diffDays = Math.round((exp.getTime() - today.getTime()) / 86400000);
+  const active = [];
+  (items || []).forEach(function (item) {
+    if (!item || item.status === 'consumed' || item.status === 'discarded') return;
+    const diffDays = computeDiffDays(item.expiryDate, today);
     const leadDays = Number(item.remindDaysBefore || defaultLeadDays || DEFAULT_REMIND_DAYS);
-
-    if (diffDays <= leadDays) {
-      const rawZone = String(item.zone || 'kitchen');
-      urgent.push({
-        name: item.name || 'Unnamed Food',
-        description: item.description || '',
-        zone: rawZone.charAt(0).toUpperCase() + rawZone.slice(1),
-        expiryDate: item.expiryDate,
-        diffDays: diffDays,
-        opened: Boolean(item.opened),
-      });
-    }
+    const isUrgent = diffDays !== null && diffDays <= leadDays;
+    active.push({
+      id: item.id || '',
+      name: item.name || 'Unnamed Food',
+      description: item.description || '',
+      zone: item.zone || 'fridge',
+      expiryDate: item.expiryDate || '',
+      shortDate: formatShortDate(item.expiryDate, todayYear),
+      diffDays: diffDays,
+      sortDays: diffDays === null ? 99999 : diffDays,
+      opened: Boolean(item.opened),
+      isUrgent: isUrgent,
+      badge: formatBadgeLabel(diffDays),
+      section: getSectionForDays(diffDays),
+    });
   });
 
-  urgent.sort(function (a, b) {
-    return a.diffDays - b.diffDays;
+  active.sort(function (a, b) {
+    return a.sortDays - b.sortDays;
   });
 
-  return urgent;
+  const tomorrowCount = active.filter(function (x) {
+    return x.diffDays !== null && x.diffDays <= 1;
+  }).length;
+  const weekCount = active.filter(function (x) {
+    return x.diffDays !== null && x.diffDays > 1 && x.diffDays <= 7;
+  }).length;
+
+  const included =
+    summaryMode === 'urgent'
+      ? active.filter(function (x) {
+          return x.isUrgent;
+        })
+      : active;
+
+  return {
+    allActiveCount: active.length,
+    tomorrowCount: tomorrowCount,
+    weekCount: weekCount,
+    included: included,
+  };
 }
 
-function sendDigestEmail(toEmail, urgent, isTest) {
-  const rowsHtml = urgent
-    .map(function (u) {
-      let badge = '';
-      let bg = '#FFBE3B';
-      if (u.diffDays < 0) {
-        badge = 'EXPIRED ' + Math.abs(u.diffDays) + 'D AGO';
-        bg = '#FF7A6B';
-      } else if (u.diffDays === 0) {
-        badge = 'USE TODAY';
-        bg = '#FF7A6B';
-      } else if (u.diffDays === 1) {
-        badge = 'TOMORROW';
-        bg = '#FF9F43';
-      } else {
-        badge = u.diffDays + ' DAYS LEFT';
-      }
+function sendSummaryForSubscriber(toEmail, items, defaultLeadDays, summaryMode, appUrl, isTest) {
+  const stats = prepareActiveItems(items, defaultLeadDays, summaryMode);
+
+  if (!isTest && stats.included.length === 0) {
+    return { sent: false, includedCount: 0, embeddedImages: 0 };
+  }
+
+  const imageBundle = loadSubscriberInlineImages(toEmail, stats.included);
+
+  // Group included items into the 6 ordered EXPIRY_SECTIONS
+  const buckets = {};
+  EXPIRY_SECTIONS.forEach(function (sec) {
+    buckets[sec.id] = [];
+  });
+  stats.included.forEach(function (item) {
+    buckets[item.section.id].push(item);
+  });
+
+  const sectionsHtml = EXPIRY_SECTIONS.filter(function (sec) {
+    return buckets[sec.id].length > 0;
+  })
+    .map(function (sec) {
+      const list = buckets[sec.id];
+      const rowsHtml = list
+        .map(function (item, idx) {
+          const isLast = idx === list.length - 1;
+          const zoneStyle = getZoneStyle(item.zone);
+          const cid = imageBundle.cidByItemId[item.id];
+          const photoHtml = cid
+            ? '<img src="cid:' +
+              cid +
+              '" width="66" height="66" alt="' +
+              escapeHtml(item.name) +
+              '" style="display:block;width:66px;height:66px;border-radius:12px;border:2px solid #F3ECD9;background:#FAF6EC;" />'
+            : '<div style="width:66px;height:66px;border-radius:12px;border:2px solid #F3ECD9;background:#FAF6EC;text-align:center;line-height:66px;font-size:24px;">🍽️</div>';
+
+          const badgeBg = item.diffDays !== null && item.diffDays <= 1 ? '#FFE2DF' : sec.badgeBg;
+          const badgeInk = item.diffDays !== null && item.diffDays <= 1 ? '#9E2418' : sec.badgeInk;
+
+          return (
+            '<tr>' +
+            '<td style="padding:' +
+            (isLast ? '10px 12px 12px' : '10px 12px') +
+            ';border-bottom:' +
+            (isLast ? 'none' : '1px solid #F1EAD9') +
+            ';">' +
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+            '<tr>' +
+            '<td width="76" valign="top" style="padding-right:12px;">' +
+            photoHtml +
+            '</td>' +
+            '<td valign="top">' +
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+            '<tr>' +
+            '<td style="font-family:Georgia,serif;font-size:15px;font-weight:700;color:#2B2118;line-height:1.25;padding-bottom:3px;">' +
+            escapeHtml(item.name) +
+            '</td>' +
+            '<td align="right" valign="top" style="white-space:nowrap;padding-left:8px;">' +
+            '<span style="display:inline-block;background:' +
+            badgeBg +
+            ';color:' +
+            badgeInk +
+            ';font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:10px;font-weight:800;letter-spacing:0.03em;padding:3px 7px;border-radius:6px;">' +
+            escapeHtml(item.badge) +
+            '</span>' +
+            '</td>' +
+            '</tr>' +
+            '</table>' +
+            (item.description
+              ? '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:12.5px;color:#6E6254;line-height:1.35;margin-bottom:7px;">' +
+                escapeHtml(item.description) +
+                '</div>'
+              : '<div style="height:4px;"></div>') +
+            '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:11.5px;line-height:1.3;">' +
+            '<span style="display:inline-block;background:' +
+            zoneStyle.bg +
+            ';color:' +
+            zoneStyle.ink +
+            ';font-weight:700;padding:3px 8px;border-radius:999px;margin-right:5px;">' +
+            escapeHtml(zoneStyle.label) +
+            '</span>' +
+            (item.opened
+              ? '<span style="display:inline-block;background:#FFF4DC;color:#8A520B;font-weight:700;padding:3px 8px;border-radius:999px;margin-right:5px;">Opened</span>'
+              : '') +
+            '<span style="color:#8A7C6B;font-weight:600;">Exp ' +
+            escapeHtml(item.shortDate) +
+            '</span>' +
+            '</div>' +
+            '</td>' +
+            '</tr>' +
+            '</table>' +
+            '</td>' +
+            '</tr>'
+          );
+        })
+        .join('');
+
       return (
-        '<div style="background:#FFFFFF;border:1px solid #ECE5D6;border-radius:12px;padding:14px 16px;margin-bottom:10px;">' +
-        '<span style="display:inline-block;background:' +
-        bg +
-        ';color:#2D2318;font-weight:700;font-size:12px;padding:3px 9px;border-radius:6px;">' +
-        badge +
-        '</span>' +
-        (u.opened
-          ? ' <span style="font-size:12px;color:#7C5E3C;font-weight:600;">• Opened</span>'
-          : '') +
-        '<h3 style="margin:8px 0 4px;font-size:16px;color:#2D2318;">' +
-        escapeHtml(u.name) +
-        '</h3>' +
-        (u.description
-          ? '<p style="margin:0 0 6px;font-style:italic;color:#5E5243;font-size:14px;">' +
-            escapeHtml(u.description) +
-            '</p>'
-          : '') +
-        '<p style="margin:0;font-size:13px;color:#6E6254;">Location: <strong>' +
-        escapeHtml(u.zone) +
-        '</strong> · Date: ' +
-        escapeHtml(u.expiryDate) +
-        '</p>' +
-        '</div>'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:14px;">' +
+        '<tr>' +
+        '<td style="background:' +
+        sec.bg +
+        ';border:1.5px solid ' +
+        sec.border +
+        ';border-radius:12px 12px 0 0;padding:8px 14px;">' +
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+        '<tr>' +
+        '<td style="font-family:Georgia,serif;font-size:15px;font-weight:700;color:' +
+        sec.ink +
+        ';">' +
+        sec.icon +
+        '&nbsp;&nbsp;' +
+        escapeHtml(sec.label) +
+        '</td>' +
+        '<td align="right" style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:11px;font-weight:800;color:' +
+        sec.ink +
+        ';">' +
+        list.length +
+        ' ' +
+        (list.length === 1 ? 'item' : 'items') +
+        '</td>' +
+        '</tr>' +
+        '</table>' +
+        '</td>' +
+        '</tr>' +
+        '<tr>' +
+        '<td style="background:#FFFFFF;border-left:1.5px solid #ECE4D3;border-right:1.5px solid #ECE4D3;border-bottom:1.5px solid #ECE4D3;border-radius:0 0 14px 14px;">' +
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+        rowsHtml +
+        '</table>' +
+        '</td>' +
+        '</tr>' +
+        '</table>'
       );
     })
     .join('');
 
-  const introHtml =
-    urgent.length > 0
-      ? urgent.length +
-        ' item' +
-        (urgent.length === 1 ? '' : 's') +
-        ' on your shelf need attention before going to waste:'
-      : 'Your Kitchen Shelf email reminders are connected and active! Everything on your shelf looks fresh right now — you will only receive morning emails when items are close to expiring.';
+  const emptyCardHtml =
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:14px;">' +
+    '<tr>' +
+    '<td style="background:#FFFFFF;border:1.5px solid #ECE4D3;border-radius:14px;padding:18px 16px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:14px;color:#5C4F41;line-height:1.5;">' +
+    '<strong>Your Kitchen Shelf daily emails are connected!</strong><br/>' +
+    (summaryMode === 'urgent'
+      ? 'Nothing on your shelf is close to expiring right now — you will automatically receive a morning digest whenever items enter your reminder window.'
+      : 'Your shelf is empty right now — as soon as you snap your groceries in the app, your morning summary will appear right here with photos and expiry categories.') +
+    '</td>' +
+    '</tr>' +
+    '</table>';
+
+  let dateLabel = '';
+  try {
+    dateLabel = Utilities.formatDate(
+      new Date(),
+      Session.getScriptTimeZone(),
+      'EEEE, MMM d'
+    );
+  } catch (err) {
+    dateLabel = new Date().toDateString();
+  }
+
+  const safeLink = sanitizeAppUrl(appUrl) || APP_URL;
+  const subtitle =
+    (summaryMode === 'urgent' ? 'Expiring Soon Digest' : 'Daily Pantry Summary') +
+    ' · ' +
+    dateLabel;
 
   const htmlBody =
-    '<div style="font-family:Georgia,serif;background:#FAF6EC;padding:24px;border-radius:16px;max-width:520px;margin:0 auto;">' +
-    '<h2 style="margin:0 0 6px;color:#2D2318;">' +
-    (isTest ? 'Kitchen Shelf — Test Reminder' : 'Kitchen Shelf Reminder') +
-    '</h2>' +
-    '<p style="margin:0 0 18px;font-family:sans-serif;color:#5E5243;font-size:14px;">' +
-    introHtml +
-    '</p>' +
-    (rowsHtml ? '<div style="font-family:sans-serif;">' + rowsHtml + '</div>' : '') +
-    '<p style="margin:16px 0 0;font-family:sans-serif;font-size:12px;color:#8B7E6A;">Sent automatically by Kitchen Shelf for ' +
+    '<div style="background:#FAF6EC;padding:22px 14px 20px;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:540px;margin:0 auto;">' +
+    '<tr>' +
+    '<td style="padding-bottom:14px;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+    '<tr>' +
+    '<td>' +
+    '<div style="font-family:Georgia,serif;font-size:22px;font-weight:700;color:#2B2118;letter-spacing:-0.01em;">☀️ Kitchen Shelf</div>' +
+    '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:12.5px;color:#7A6C5B;margin-top:2px;">' +
+    escapeHtml(subtitle) +
+    '</div>' +
+    '</td>' +
+    '<td align="right" valign="middle">' +
+    '<a href="' +
+    escapeHtml(safeLink) +
+    '" style="display:inline-block;background:#FFE033;color:#2B2118;border:1.5px solid #DFB700;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:12px;font-weight:800;text-decoration:none;padding:8px 13px;border-radius:999px;">Open App &rarr;</a>' +
+    '</td>' +
+    '</tr>' +
+    '</table>' +
+    '</td>' +
+    '</tr>' +
+    '<tr>' +
+    '<td style="padding-bottom:16px;">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FFFFFF;border:1.5px solid #ECE4D3;border-radius:14px;">' +
+    '<tr>' +
+    '<td width="33.3%" align="center" style="padding:10px 6px;border-right:1px solid #F1EAD9;">' +
+    '<div style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:' +
+    (stats.tomorrowCount > 0 ? '#D94141' : '#2B2118') +
+    ';">' +
+    stats.tomorrowCount +
+    '</div>' +
+    '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:10.5px;font-weight:700;color:#7A6C5B;text-transform:uppercase;letter-spacing:0.04em;">Tomorrow</div>' +
+    '</td>' +
+    '<td width="33.3%" align="center" style="padding:10px 6px;border-right:1px solid #F1EAD9;">' +
+    '<div style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:' +
+    (stats.weekCount > 0 ? '#D97706' : '#2B2118') +
+    ';">' +
+    stats.weekCount +
+    '</div>' +
+    '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:10.5px;font-weight:700;color:#7A6C5B;text-transform:uppercase;letter-spacing:0.04em;">This Week</div>' +
+    '</td>' +
+    '<td width="33.3%" align="center" style="padding:10px 6px;">' +
+    '<div style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:#2B2118;">' +
+    stats.allActiveCount +
+    '</div>' +
+    '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:10.5px;font-weight:700;color:#7A6C5B;text-transform:uppercase;letter-spacing:0.04em;">Total Active</div>' +
+    '</td>' +
+    '</tr>' +
+    '</table>' +
+    '</td>' +
+    '</tr>' +
+    '<tr><td>' +
+    (sectionsHtml || emptyCardHtml) +
+    '</td></tr>' +
+    '<tr>' +
+    '<td align="center" style="padding-top:6px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:11.5px;color:#8A7C6B;line-height:1.5;">' +
+    'Sent automatically by <strong>Kitchen Shelf</strong> for ' +
     escapeHtml(toEmail) +
-    '.</p>' +
+    '<br/>Photos are embedded privately &mdash; never shared publicly.' +
+    '</td>' +
+    '</tr>' +
+    '</table>' +
     '</div>';
 
-  const subject =
-    isTest && urgent.length === 0
-      ? 'Kitchen Shelf: Daily email reminders are connected!'
-      : (isTest ? '[Test] ' : '') +
-        'Kitchen Shelf: ' +
-        urgent.length +
-        ' food item' +
-        (urgent.length === 1 ? '' : 's') +
-        ' expiring soon';
+  const soonCount = stats.tomorrowCount + stats.weekCount;
+  let subject = '';
+  if (isTest && stats.included.length === 0) {
+    subject = 'Kitchen Shelf: Daily email reminders are connected!';
+  } else if (summaryMode === 'urgent') {
+    subject =
+      (isTest ? '[Test] ' : '') +
+      'Kitchen Shelf: ' +
+      stats.included.length +
+      ' food item' +
+      (stats.included.length === 1 ? '' : 's') +
+      ' expiring soon';
+  } else if (soonCount > 0) {
+    subject =
+      (isTest ? '[Test] ' : '') +
+      'Kitchen Shelf Daily Summary — ' +
+      soonCount +
+      ' item' +
+      (soonCount === 1 ? '' : 's') +
+      ' expiring within a week';
+  } else {
+    subject =
+      (isTest ? '[Test] ' : '') +
+      'Kitchen Shelf Daily Summary — ' +
+      stats.allActiveCount +
+      ' active item' +
+      (stats.allActiveCount === 1 ? '' : 's');
+  }
 
-  MailApp.sendEmail({
+  const mailOptions = {
     to: toEmail,
     name: SENDER_NAME,
     subject: subject,
     htmlBody: htmlBody,
-  });
+  };
+  if (imageBundle.embeddedCount > 0) {
+    mailOptions.inlineImages = imageBundle.inlineImages;
+  }
+
+  MailApp.sendEmail(mailOptions);
+
+  return {
+    sent: true,
+    includedCount: stats.included.length,
+    embeddedImages: imageBundle.embeddedCount,
+  };
 }

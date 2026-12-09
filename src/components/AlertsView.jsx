@@ -60,6 +60,7 @@ export default function AlertsView({
     email: settings.reminderEmail || '',
     secret: settings.reminderSecret || '',
     leadDays: settings.defaultRemindDays || 5,
+    summaryMode: settings.reminderSummaryMode || 'full',
   })
 
   async function handleEnableNotifications() {
@@ -194,7 +195,7 @@ export default function AlertsView({
         </div>
 
         <p style={{ fontSize: '0.83rem', color: 'var(--ink-soft)' }}>
-          Enter your own email to receive morning reminders for <strong>only the food on this phone</strong>, sent automatically from your shared sender Gmail (e.g. <code>expiryfood@gmail.com</code>).
+          Enter your own email to receive a morning summary of <strong>only the food on this phone</strong> (grouped by expiry with product photos), sent from your shared sender Gmail (e.g. <code>expiryfood@gmail.com</code>).
         </p>
 
         <div className="field-group">
@@ -215,6 +216,27 @@ export default function AlertsView({
               })
             }
           />
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="alert-summary-mode">
+            Daily Email Format
+          </label>
+          <select
+            id="alert-summary-mode"
+            className="field-select"
+            value={settings.reminderSummaryMode || 'full'}
+            onChange={(e) => {
+              const nextSettings = { ...settings, reminderSummaryMode: e.target.value }
+              onUpdateSettings(nextSettings)
+              if (hasWebhook && hasEmail) {
+                onSyncReminders('sync', nextSettings, true)
+              }
+            }}
+          >
+            <option value="full">Full daily summary (all items grouped by expiry + photos)</option>
+            <option value="urgent">Expiring soon only (within reminder window + photos)</option>
+          </select>
         </div>
 
         {lastSyncLabel && canSync && (
@@ -339,7 +361,7 @@ export default function AlertsView({
                 <li>
                   Click <strong>Deploy → New deployment → Web app</strong>: set <em>Execute as</em> to{' '}
                   <strong>Me</strong> and <em>Who has access</em> to <strong>Anyone</strong>, then authorize
-                  Drive + Mail.
+                  Drive + Mail. <em>(Updating an existing script? Use Deploy → Manage deployments → Edit → New version so your URL stays the same.)</em>
                 </li>
                 <li>
                   Paste the generated <strong>Web app URL</strong> (<code>.../exec</code>) into the field above.

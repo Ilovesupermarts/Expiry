@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   reminderEmail: '',
   reminderWebhookUrl: '',
   reminderSecret: '',
+  reminderSummaryMode: 'full', // 'full' | 'urgent'
   lastReminderSyncAt: '',
   defaultRemindDays: 3,
   browserNotifications: false,
